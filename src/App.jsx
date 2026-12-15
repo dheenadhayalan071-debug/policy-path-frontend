@@ -484,6 +484,7 @@ export default function App() {
 
 // --- 2. EXAM PLANNING & DIAGNOSTIC BASELINE ---
 const EXAM_SUBJECTS = [
+  { id: 'prelims-gs', label: 'Prelims GS Paper I', icon: '🎯' },
   { id: 'polity', label: 'Indian Polity', icon: '⚖️' },
   { id: 'economy', label: 'Economy', icon: '📈' },
   { id: 'geography', label: 'Geography', icon: '🌏' },
@@ -491,9 +492,34 @@ const EXAM_SUBJECTS = [
   { id: 'environment', label: 'Environment', icon: '🌱' },
   { id: 'science', label: 'Science & Tech', icon: '🔬' },
   { id: 'current-affairs', label: 'Current Affairs', icon: '📰' },
-  { id: 'csat', label: 'CSAT', icon: '🧠' },
-  { id: 'ethics', label: 'Ethics & Essay', icon: '✍️' },
-  { id: 'optional', label: 'Optional subject', icon: '📚' },
+  { id: 'csat', label: 'Prelims CSAT · GS Paper II', icon: '🧠' },
+  { id: 'gs1', label: 'Mains GS I · History & Society', icon: '📜' },
+  { id: 'gs2', label: 'Mains GS II · Governance & IR', icon: '🏛️' },
+  { id: 'gs3', label: 'Mains GS III · Economy & Security', icon: '🌐' },
+  { id: 'gs4', label: 'Mains GS IV · Ethics & Integrity', icon: '🤝' },
+  { id: 'essay', label: 'Essay', icon: '✍️' },
+  { id: 'indian-language', label: 'Indian Language · qualifying', icon: '🗣️' },
+  { id: 'english-language', label: 'English Language · qualifying', icon: '🔤' },
+  { id: 'ethics', label: 'Ethics & Essay practice', icon: '🧭' },
+  { id: 'optional', label: 'Mains Optional', icon: '📚' },
+];
+
+const OPTIONAL_SUBJECTS = [
+  'Agriculture', 'Animal Husbandry & Veterinary Science', 'Anthropology', 'Botany', 'Chemistry',
+  'Civil Engineering', 'Commerce & Accountancy', 'Economics', 'Electrical Engineering', 'Geography',
+  'Geology', 'History', 'Law', 'Management', 'Mathematics', 'Mechanical Engineering', 'Medical Science',
+  'Philosophy', 'Physics', 'Political Science & International Relations', 'Psychology', 'Public Administration',
+  'Sociology', 'Statistics', 'Zoology', 'Assamese Literature', 'Bengali Literature', 'Bodo Literature',
+  'Dogri Literature', 'English Literature', 'Gujarati Literature', 'Hindi Literature', 'Kannada Literature',
+  'Kashmiri Literature', 'Konkani Literature', 'Maithili Literature', 'Malayalam Literature', 'Manipuri Literature',
+  'Marathi Literature', 'Nepali Literature', 'Odia Literature', 'Punjabi Literature', 'Sanskrit Literature',
+  'Santhali Literature', 'Sindhi Literature', 'Tamil Literature', 'Telugu Literature', 'Urdu Literature',
+];
+
+const STUDY_WINDOWS = [
+  { id: 'morning', label: 'Morning', icon: '🌅', focus: 'New concepts and focused reading' },
+  { id: 'afternoon', label: 'Afternoon', icon: '☀️', focus: 'Active recall and Mains answer writing' },
+  { id: 'evening', label: 'Evening', icon: '🌙', focus: 'Timed MCQs, revision and error-log review' },
 ];
 
 const SUBJECT_UNITS = {
@@ -506,7 +532,15 @@ const SUBJECT_UNITS = {
   'current-affairs': ['Government programmes & policy', 'International relations', 'Reports, indices & institutions', 'Link news to static GS themes'],
   csat: ['Comprehension & communication', 'Logical reasoning', 'Numeracy & data interpretation', 'Timed practice and accuracy'],
   ethics: ['Ethical concepts & thinkers', 'Attitude, aptitude & emotional intelligence', 'Public-service values and case studies', 'Essay, examples & answer structure'],
-  optional: ['Syllabus and previous-question analysis', 'Core concepts and standard sources', 'Answer writing and feedback', 'Revision, tests and optional-specific examples'],
+  optional: ['Official optional syllabus and PYQ analysis', 'Core theories and standard references', 'Applied themes and case studies', 'Optional-specific answer writing and revision'],
+  'prelims-gs': ['Current events of national and international importance', 'Indian history and national movement', 'Indian and world geography', 'Polity, economy, environment and general science'],
+  gs1: ['Indian heritage, art and culture', 'Modern and post-independence history', 'World history', 'Indian society, diversity and geography'],
+  gs2: ['Constitution, polity and federalism', 'Governance, transparency and services', 'Social justice and welfare', 'International relations'],
+  gs3: ['Indian economy, budgeting and agriculture', 'Science, technology and innovation', 'Environment, biodiversity and climate', 'Disaster management and internal security'],
+  gs4: ['Ethics, human values and thinkers', 'Attitude and aptitude', 'Integrity and probity in governance', 'Case studies and decision-making'],
+  essay: ['Understand the theme and command words', 'Build a balanced multi-dimensional outline', 'Use relevant examples and evidence', 'Practice timed essays and self-review'],
+  'indian-language': ['Reading comprehension', 'Precis and short writing', 'Translation to and from English', 'Grammar and clear expression in the chosen language'],
+  'english-language': ['Reading comprehension', 'Precis writing', 'Vocabulary and grammar', 'Clear, concise written expression'],
 };
 
 const DEFAULT_EXAM_PLAN = {
@@ -514,6 +548,9 @@ const DEFAULT_EXAM_PLAN = {
   mainsDate: '',
   interviewDate: '',
   subjects: ['polity', 'economy', 'geography', 'history', 'environment', 'current-affairs'],
+  optionalSubject: '',
+  customOptionalSubject: '',
+  studyWindows: ['morning', 'afternoon', 'evening'],
   hoursPerDay: 4,
 };
 
@@ -538,6 +575,14 @@ const DIAGNOSTIC_QUESTIONS = [
   { subject: 'ethics', prompt: 'Accountability in public administration most directly means:', options: ['Being answerable for decisions and outcomes', 'Avoiding written records', 'Keeping rules secret', 'Prioritizing personal discretion'], answer: 0 },
   { subject: 'optional', prompt: 'A good optional-subject choice should primarily balance:', options: ['Syllabus fit, interest, resources and available study time', 'Popularity alone', 'A friend’s marks alone', 'The shortest title'], answer: 0 },
   { subject: 'optional', prompt: 'A useful first step after choosing an optional is to:', options: ['Read the syllabus and analyze past questions', 'Start collecting unrelated notes', 'Avoid answer writing', 'Study only topper interviews'], answer: 0 },
+  { subject: 'prelims-gs', prompt: 'The main purpose of eliminating options in a Prelims MCQ is to:', options: ['Guess faster without reading', 'Use evidence to rule out incorrect statements', 'Always select the longest option', 'Avoid checking each statement'], answer: 1 },
+  { subject: 'gs1', prompt: 'The Dandi March of 1930 was launched against the:', options: ['Salt tax and colonial salt laws', 'Partition of Bengal', 'Rowlatt Act', 'Simon Commission'], answer: 0 },
+  { subject: 'gs2', prompt: 'Which constitutional body conducts elections to Parliament and State Legislatures?', options: ['Finance Commission', 'Election Commission of India', 'NITI Aayog', 'Central Vigilance Commission'], answer: 1 },
+  { subject: 'gs3', prompt: 'Disaster-risk reduction is strongest when it prioritizes:', options: ['Preparedness and prevention before hazards occur', 'Relief alone after a disaster', 'Ignoring local vulnerability', 'Unplanned reconstruction'], answer: 0 },
+  { subject: 'gs4', prompt: 'A civil servant facing a conflict of interest should first:', options: ['Disclose it and follow applicable rules', 'Hide it if no one asks', 'Give priority to personal benefit', 'Destroy relevant records'], answer: 0 },
+  { subject: 'essay', prompt: 'A balanced UPSC essay is strongest when it:', options: ['Repeats one viewpoint throughout', 'Builds a clear argument using multiple dimensions and evidence', 'Uses quotations instead of analysis', 'Avoids a conclusion'], answer: 1 },
+  { subject: 'indian-language', prompt: 'A strong translation should primarily preserve:', options: ['Meaning, tone and clarity in the target language', 'Word order even when it changes meaning', 'Only the number of words', 'Untranslated technical terms in every sentence'], answer: 0 },
+  { subject: 'english-language', prompt: 'In a precis, the writer should:', options: ['Add personal opinions', 'Retain the central ideas concisely in their own words', 'Copy every example', 'Change the author’s conclusion'], answer: 1 },
 ];
 
 const readLocalJson = (key, fallback) => {
@@ -670,9 +715,13 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
   const [diagnosticIndex, setDiagnosticIndex] = useState(0);
   const [diagnosticAnswers, setDiagnosticAnswers] = useState([]);
   const [countdownNow, setCountdownNow] = useState(() => new Date());
-  const diagnosticQuestions = DIAGNOSTIC_QUESTIONS.filter((question) =>
-    (examPlan.subjects || []).includes(question.subject)
+  const diagnosticQuestionsBySubject = (examPlan.subjects || []).map((subjectId) =>
+    DIAGNOSTIC_QUESTIONS.filter((question) => question.subject === subjectId)
   );
+  const diagnosticQuestions = [
+    ...diagnosticQuestionsBySubject.map((questions) => questions[0]).filter(Boolean),
+    ...diagnosticQuestionsBySubject.map((questions) => questions[1]).filter(Boolean),
+  ].slice(0, 20);
 
   useEffect(() => {
     try {
@@ -728,13 +777,16 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
       const baseline = assessment.subjectStats?.[subjectId];
       const stats = practice?.total ? practice : baseline;
       return {
-        subject: subject?.label || subjectId,
+        subject: subjectId === 'optional'
+          ? `Mains Optional: ${examPlan.optionalSubject === '__other__' ? examPlan.customOptionalSubject || 'custom subject' : examPlan.optionalSubject || 'not selected'}`
+          : subject?.label || subjectId,
         accuracy: stats?.total ? Math.round((stats.correct / stats.total) * 100) : null,
         tested: Boolean(stats?.total),
       };
     });
     const countdown = examPlan.prelimsDate ? getCountdown(examPlan.prelimsDate, new Date()) : null;
-    const prompt = `Build a practical 7-day UPSC CSE study roadmap for an aspirant. Available study time: ${examPlan.hoursPerDay || 4} hours/day. Selected subjects and measured performance: ${JSON.stringify(subjectScores)}. Prelims countdown: ${countdown ? (countdown.passed ? 'date passed' : `${countdown.days} days`) : 'date not set'}. Prioritize the weakest measured areas, keep untested subjects in the rotation, and balance concept study, active recall, timed MCQs, error-log review and Mains answer writing where relevant. Return concise day-by-day actions with a realistic workload; do not invent exam dates or claim guaranteed outcomes. Respond in ${backendLangPayload}.`;
+    const dailyBlocks = examPlan.studyWindows?.length ? examPlan.studyWindows.join(', ') : 'no preferred time window selected';
+    const prompt = `Build a practical 7-day UPSC CSE study roadmap for an aspirant. Available study time: ${examPlan.hoursPerDay || 4} hours/day, preferably in these daily blocks: ${dailyBlocks}. Selected subjects and measured performance: ${JSON.stringify(subjectScores)}. Prelims countdown: ${countdown ? (countdown.passed ? 'date passed' : `${countdown.days} days`) : 'date not set'}. Prioritize the weakest measured areas, keep untested subjects in the rotation, and balance concept study, active recall, timed MCQs, error-log review and Mains answer writing where relevant. Return concise day-by-day actions organized into the selected morning/afternoon/evening windows, with a realistic workload; do not invent exam dates or claim guaranteed outcomes. Respond in ${backendLangPayload}.`;
     setIsRoadmapLoading(true);
     let timeout;
     try {
@@ -1287,7 +1339,15 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
     : diagnosticResult?.total
       ? Math.round((diagnosticResult.correct / diagnosticResult.total) * 100)
       : null;
-  const selectedExamSubjects = EXAM_SUBJECTS.filter((subject) => (examPlan.subjects || []).includes(subject.id));
+  const selectedOptionalSubject = examPlan.optionalSubject === '__other__'
+    ? examPlan.customOptionalSubject?.trim()
+    : examPlan.optionalSubject;
+  const selectedExamSubjects = EXAM_SUBJECTS
+    .filter((subject) => (examPlan.subjects || []).includes(subject.id))
+    .map((subject) => subject.id === 'optional' && selectedOptionalSubject
+      ? { ...subject, label: `Mains Optional · ${selectedOptionalSubject}` }
+      : subject);
+  const selectedStudyWindows = STUDY_WINDOWS.filter((window) => (examPlan.studyWindows || []).includes(window.id));
   const getSubjectAccuracy = (subjectId) => {
     const practice = subjectPerformance[subjectId];
     if (practice?.total > 0) return Math.round((practice.correct / practice.total) * 100);
@@ -1781,6 +1841,55 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
                       className="mt-2 w-full accent-[#FF6B00]"
                     />
                   </label>
+                  <label className="block text-[12px] font-semibold text-[#374151] dark:text-[#D1D5DB]">
+                    Mains optional subject <span className="font-normal text-[#9CA3AF]">(choose one; optional until decided)</span>
+                    <select
+                      value={examPlan.optionalSubject || ''}
+                      onChange={(event) => {
+                        const value = event.target.value;
+                        setExamPlan((previous) => ({
+                          ...previous,
+                          optionalSubject: value,
+                          subjects: value
+                            ? [...new Set([...(previous.subjects || []), 'optional'])]
+                            : (previous.subjects || []).filter((id) => id !== 'optional'),
+                        }));
+                      }}
+                      className="mt-1 w-full rounded-[9px] border border-[#D1D5DB] dark:border-[#374151] bg-white dark:bg-[#1A2332] px-2 py-2 text-[13px] text-[#111827] dark:text-white"
+                    >
+                      <option value="">Not chosen yet</option>
+                      {OPTIONAL_SUBJECTS.map((subject) => <option key={subject} value={subject}>{subject}</option>)}
+                      <option value="__other__">Other (write in)</option>
+                    </select>
+                    {examPlan.optionalSubject === '__other__' && (
+                      <input
+                        type="text"
+                        value={examPlan.customOptionalSubject || ''}
+                        onChange={(event) => updateExamPlan('customOptionalSubject', event.target.value)}
+                        placeholder="Enter optional subject"
+                        className="mt-2 w-full rounded-[9px] border border-[#D1D5DB] dark:border-[#374151] bg-white dark:bg-[#1A2332] px-2 py-2 text-[13px] text-[#111827] dark:text-white"
+                      />
+                    )}
+                  </label>
+                  <div>
+                    <div className="text-[12px] font-semibold text-[#374151] dark:text-[#D1D5DB] mb-2">When are you usually available to study?</div>
+                    <div className="grid grid-cols-3 gap-2">
+                      {STUDY_WINDOWS.map((window) => {
+                        const available = (examPlan.studyWindows || []).includes(window.id);
+                        return (
+                          <label key={window.id} className="flex items-center gap-1.5 rounded-[9px] border border-[#E5E7EB] dark:border-[#283548] bg-white dark:bg-[#1A2332] px-2 py-2 text-[11px] text-[#374151] dark:text-[#D1D5DB] cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={available}
+                              onChange={() => updateExamPlan('studyWindows', available ? examPlan.studyWindows.filter((id) => id !== window.id) : [...(examPlan.studyWindows || []), window.id])}
+                              className="accent-[#FF6B00]"
+                            />
+                            <span>{window.icon} {window.label}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
                   <div>
                     <div className="text-[12px] font-semibold text-[#374151] dark:text-[#D1D5DB] mb-2">Subjects you want to take on</div>
                     <div className="grid grid-cols-2 gap-2">
@@ -1853,6 +1962,28 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
                     );
                   })}
                   {selectedExamSubjects.length === 0 && <div className="text-[12px] text-[#9CA3AF]">Edit your plan to choose subjects and generate a roadmap.</div>}
+                </div>
+                <div className="mt-4">
+                  <div className="text-[12px] font-bold text-[#111827] dark:text-white mb-2">Your daily study blocks</div>
+                  {selectedStudyWindows.length > 0 ? (
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      {selectedStudyWindows.map((window, index) => {
+                        const subject = roadmapSubjects[index % Math.max(1, roadmapSubjects.length)];
+                        return (
+                          <div key={window.id} className="rounded-[10px] border border-[#E5E7EB] dark:border-[#283548] p-3 bg-white dark:bg-[#1A2332]">
+                            <div className="flex items-center justify-between gap-1">
+                              <span className="text-[11px] font-bold text-[#111827] dark:text-white">{window.icon} {window.label}</span>
+                              <span className="text-[10px] font-bold text-[#FF6B00]">{(Number(examPlan.hoursPerDay || 4) / selectedStudyWindows.length).toFixed(1)}h</span>
+                            </div>
+                            <div className="mt-1 text-[10px] leading-relaxed text-[#6B7280] dark:text-[#9CA3AF]">{window.focus}</div>
+                            {subject && <div className="mt-1 text-[9px] font-semibold text-[#FF6B00]">Focus: {subject.label}</div>}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <p className="text-[11px] text-[#6B7280] dark:text-[#9CA3AF]">Edit your plan to select your available study windows.</p>
+                  )}
                 </div>
                 <div className="mt-3 text-[10px] leading-relaxed text-[#9CA3AF]">Next cycle: {weakestSubject ? `${weakestSubject.label} foundation → active recall → timed practice → error-log review` : 'Select subjects to see the learning cycle.'} Adjust your daily blocks to your real available hours.</div>
                 {(isRoadmapLoading || aiRoadmap) && (
