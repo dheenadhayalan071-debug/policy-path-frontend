@@ -1,17 +1,28 @@
-## Running React on Replit
+# PolicyPath AI
 
-[React](https://reactjs.org/) is a popular JavaScript library for building user interfaces.
+A React + Vite UPSC Civil Services preparation app with an AI mentor, learning modules, quizzes, progress tracking, and a personalized exam plan.
 
-[Vite](https://vitejs.dev/) is a blazing fast frontend build tool that includes features like Hot Module Reloading (HMR), optimized builds, and TypeScript support out of the box.
+## Run locally
 
-Using the two in conjunction is one of the fastest ways to build a web app.
+```bash
+npm ci
+npm run dev
+```
 
-### Getting Started
-- Hit run
-- Edit [App.jsx](#src/App.jsx) and watch it live update!
+The dev server listens on `0.0.0.0:5000`. Create a production build with `npm run build`.
 
-By default, Replit runs the `dev` script, but you can configure it by changing the `run` field in the [configuration file](#.replit). Here are the vite docs for [serving production websites](https://vitejs.dev/guide/build.html)
+## Personalized UPSC plan
 
-### Typescript
+From Home, aspirants can:
 
-Just rename any file from `.jsx` to `.tsx`. You can also try our [TypeScript Template](https://replit.com/@replit/React-TypeScript)
+- Set confirmed Prelims, Mains, and interview dates. The countdown is based on the user's local calendar; no unconfirmed exam dates are prefilled.
+- Select the subjects they are preparing for and set available study hours per day.
+- Take a subject-matched baseline diagnostic without signing in. Scores are used to order weak areas first and are saved in browser storage.
+- See a subject-by-subject syllabus breakdown and practice that subject from the roadmap.
+- Get a 7-day AI-generated plan based on selected subjects, study time, exam countdown, diagnostic results, and subsequent subject practice. Local priorities remain visible if the AI service is offline.
+
+The exam plan and diagnostic are stored in this browser, scoped by guest/account ID; signing in on a different browser does not sync these plan settings. Diagnostic and quiz data sent to the configured AI service are used to create study recommendations. Existing account features (profile, saved topics, and exam history) use Supabase.
+
+## Configuration
+
+Set `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` for Supabase. Set `VITE_POLICY_PATH_API_URL` to override the default UPSC AI backend for chat, lesson notes, quizzes, and roadmap generation.
