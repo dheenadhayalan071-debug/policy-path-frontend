@@ -4,9 +4,11 @@ import { supabase } from './supabaseClient';
 import { Auth } from '@supabase/auth-ui-react';
 import { ThemeSupa } from '@supabase/auth-ui-shared';
 import { motion, AnimatePresence } from 'framer-motion';
-import { buildDiagnosticQuestions, getCountdown, matchQuizSubject, normalizeDiagnosticResult, normalizeExamPlan, normalizeQuizQuestions, normalizeSubjectPerformance, parseQuizResponse, rankSubjects } from './studyPlan.js';
+import { buildCatalogDiagnostic, calculateUpscSubjectScores, findDiagnosticBankId, matchQuizSubject, normalizeDiagnosticResult, normalizeExamPlan, normalizeQuizQuestions, normalizeSubjectPerformance, parseQuizResponse, rankSubjects } from './studyPlan.js';
+import { buildStudyPayload, fetchCountdowns, fetchExamCatalog, refreshRoadmap, submitDiagnostic } from './studyApi.js';
 
 const BACKEND_URL = import.meta.env.VITE_POLICY_PATH_API_URL || 'https://policy-path-ai-backend-1.onrender.com';
+const STUDY_API_URL = import.meta.env.VITE_STUDY_API_URL || BACKEND_URL;
 
 // Sanitize any legacy "Vault" text in AI responses or historical DB rows
 const cleanCopy = (str) => {
@@ -202,7 +204,7 @@ function FormattedAIMessage({ text }) {
     return parts.map((part, idx) => {
       if (part.startsWith('**') && part.endsWith('**')) {
         return (
-          <strong key={idx} className="font-semibold text-[#111827] dark:text-white">
+          <strong key={idx} className="font-semibold text-[#1E302D] dark:text-white">
             {part.slice(2, -2)}
           </strong>
         );
@@ -232,7 +234,7 @@ function FormattedAIMessage({ text }) {
   if (currentBlock) blocks.push(currentBlock);
 
   return (
-    <div className="space-y-2.5 text-[15px] leading-[1.6] text-[#4B5563] dark:text-[#D1D5DB]">
+    <div className="space-y-2.5 text-[15px] leading-[1.6] text-[#52625B] dark:text-[#D6D0C3]">
       {blocks.map((block, bIdx) => {
         const isStructuredCard = Boolean(block.header);
         return (
@@ -240,12 +242,12 @@ function FormattedAIMessage({ text }) {
             key={bIdx}
             className={
               isStructuredCard
-                ? 'bg-[#F9FAFB] dark:bg-[#0F1724] border border-[#E5E7EB] dark:border-[#283548] rounded-[12px] p-3.5 space-y-1.5'
+                ? 'bg-[#F2EEE4] dark:bg-[#102724] border border-[#E4DDD0] dark:border-[#38534F] rounded-[12px] p-3.5 space-y-1.5'
                 : 'space-y-1.5'
             }
           >
             {block.header && (
-              <div className="font-semibold text-[15px] text-[#111827] dark:text-white">
+              <div className="font-semibold text-[15px] text-[#1E302D] dark:text-white">
                 {renderInlineBold(block.header.replace(/^#+\s*/, ''))}
               </div>
             )}
@@ -254,7 +256,7 @@ function FormattedAIMessage({ text }) {
                 return (
                   <div
                     key={lIdx}
-                    className="pt-1 font-semibold text-[15px] text-[#111827] dark:text-white"
+                    className="pt-1 font-semibold text-[15px] text-[#1E302D] dark:text-white"
                   >
                     {line.replace(/^#+\s*/, '').replace(/\*\*/g, '')}
                   </div>
@@ -264,7 +266,7 @@ function FormattedAIMessage({ text }) {
                 const content = line.replace(/^[-*•]\s+/, '');
                 return (
                   <div key={lIdx} className="flex items-start gap-2 pl-0.5">
-                    <span className="text-[#FF6B00] font-bold mt-0.5">•</span>
+                    <span className="text-[#94673C] font-bold mt-0.5">•</span>
                     <div className="flex-1">{renderInlineBold(content)}</div>
                   </div>
                 );
@@ -273,7 +275,7 @@ function FormattedAIMessage({ text }) {
               if (numMatch) {
                 return (
                   <div key={lIdx} className="flex items-start gap-2 pl-0.5">
-                    <span className="font-semibold text-[#1A2332] dark:text-[#FF6B00]">
+                    <span className="font-semibold text-[#183A37] dark:text-[#94673C]">
                       {numMatch[1]}
                     </span>
                     <div className="flex-1">{renderInlineBold(numMatch[2])}</div>
@@ -354,11 +356,11 @@ export default function App() {
     variables: {
       default: {
         colors: {
-          brand: '#FF6B00',
-          brandAccent: '#E66000',
-          inputText: isDarkMode ? '#F9FAFB' : '#111827',
-          inputBackground: isDarkMode ? '#141D2B' : '#FFFFFF',
-          inputBorder: isDarkMode ? '#283548' : '#E5E7EB',
+          brand: '#94673C',
+          brandAccent: '#79512E',
+          inputText: isDarkMode ? '#F2EEE4' : '#1E302D',
+          inputBackground: isDarkMode ? '#141D2B' : '#FBF8F1',
+          inputBorder: isDarkMode ? '#38534F' : '#E4DDD0',
         },
         radii: {
           borderRadiusButton: '12px',
@@ -370,25 +372,25 @@ export default function App() {
   };
 
   if (isInitialLoad) {
-    return <div className="h-screen w-screen bg-[#FFFFFF] dark:bg-[#0F1724]" />;
+    return <div className="h-screen w-screen bg-[#FBF8F1] dark:bg-[#102724]" />;
   }
 
   // EXPLICIT LANDING PAGE (Default Warm English + Optional Hinglish)
   if (!session && !isGuestMode) {
     return (
-      <div className="h-[100dvh] w-screen flex flex-col items-center justify-center bg-[#F9FAFB] dark:bg-[#0F1724] overflow-y-auto px-4 py-8 relative">
+      <div className="h-[100dvh] w-screen flex flex-col items-center justify-center bg-[#F2EEE4] dark:bg-[#102724] overflow-y-auto px-4 py-8 relative">
         <div className="fixed top-5 right-5 z-20 flex items-center gap-2">
           <button
             onClick={() => setLanguage((l) => (l === 'EN' ? 'Hinglish' : 'EN'))}
             aria-label="Toggle language"
-            className="surface-card px-3 py-2 text-[12px] font-semibold text-[#FF6B00] hover:border-[#FF6B00] transition"
+            className="surface-card px-3 py-2 text-[12px] font-semibold text-[#94673C] hover:border-[#94673C] transition"
           >
             🌐 {language}
           </button>
           <button
             onClick={() => setIsDarkMode((d) => !d)}
             aria-label="Toggle dark mode"
-            className="surface-card px-3 py-2 text-[12px] font-medium text-[#111827] dark:text-white flex items-center gap-1.5 hover:border-[#FF6B00] transition"
+            className="surface-card px-3 py-2 text-[12px] font-medium text-[#1E302D] dark:text-white flex items-center gap-1.5 hover:border-[#94673C] transition"
           >
             <span>{isDarkMode ? '☀️' : '🌙'}</span>
             <span>{isDarkMode ? 'Light' : 'Dark'}</span>
@@ -397,11 +399,11 @@ export default function App() {
 
         <div className="surface-card-elevated w-full max-w-md p-8 sm:p-10 animate-fade-in relative z-10">
           <div className="text-center mb-7">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-[12px] bg-[#FF6B00]/10 text-[#FF6B00] text-[12px] font-medium mb-3">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-[12px] bg-[#94673C]/10 text-[#94673C] text-[12px] font-medium mb-3">
               Your free AI mentor for UPSC
             </div>
             <h1 className="type-h1 mb-2">PolicyPath</h1>
-            <p className="type-body text-[#111827] dark:text-[#F9FAFB] font-medium">
+            <p className="type-body text-[#1E302D] dark:text-[#F2EEE4] font-medium">
               {language === 'Hinglish'
                 ? 'Lakhs aspirants ke saath aap bhi UPSC ki tayyari karo — bilkul free'
                 : 'Start your UPSC preparation today — 100% free'}
@@ -419,7 +421,7 @@ export default function App() {
             <div className="type-caption">— Or —</div>
             <button
               onClick={() => setIsGuestMode(true)}
-              className="w-full bg-[#1A2332] hover:bg-[#243044] text-white font-semibold py-3 rounded-[12px] transition-colors shadow-sm text-[15px]"
+              className="w-full bg-[#183A37] hover:bg-[#224641] text-white font-semibold py-3 rounded-[12px] transition-colors shadow-sm text-[15px]"
             >
               Continue as guest
             </button>
@@ -450,7 +452,7 @@ export default function App() {
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-[100] flex items-center justify-center bg-[#111827]/60 px-4"
+            className="fixed inset-0 z-[100] flex items-center justify-center bg-[#1E302D]/60 px-4"
           >
             <motion.div
               initial={{ scale: 0.96, y: 12 }}
@@ -459,7 +461,7 @@ export default function App() {
             >
               <button
                 onClick={() => setShowAuthModal(false)}
-                className="absolute top-4 right-5 text-[#9CA3AF] hover:text-[#111827] dark:hover:text-white text-lg font-bold"
+                className="absolute top-4 right-5 text-[#918D81] hover:text-[#1E302D] dark:hover:text-white text-lg font-bold"
               >
                 ✕
               </button>
@@ -484,37 +486,15 @@ export default function App() {
 }
 
 // --- 2. EXAM PLANNING & DIAGNOSTIC BASELINE ---
-const EXAM_SUBJECTS = [
-  { id: 'prelims-gs', label: 'Prelims GS Paper I', icon: '🎯' },
-  { id: 'polity', label: 'Indian Polity', icon: '⚖️' },
-  { id: 'economy', label: 'Economy', icon: '📈' },
-  { id: 'geography', label: 'Geography', icon: '🌏' },
-  { id: 'history', label: 'History & Culture', icon: '🏛️' },
-  { id: 'environment', label: 'Environment', icon: '🌱' },
-  { id: 'science', label: 'Science & Tech', icon: '🔬' },
-  { id: 'current-affairs', label: 'Current Affairs', icon: '📰' },
-  { id: 'csat', label: 'Prelims CSAT · GS Paper II', icon: '🧠' },
-  { id: 'gs1', label: 'Mains GS I · History & Society', icon: '📜' },
-  { id: 'gs2', label: 'Mains GS II · Governance & IR', icon: '🏛️' },
-  { id: 'gs3', label: 'Mains GS III · Economy & Security', icon: '🌐' },
-  { id: 'gs4', label: 'Mains GS IV · Ethics & Integrity', icon: '🤝' },
-  { id: 'essay', label: 'Essay', icon: '✍️' },
-  { id: 'indian-language', label: 'Indian Language · qualifying', icon: '🗣️' },
-  { id: 'english-language', label: 'English Language · qualifying', icon: '🔤' },
-  { id: 'ethics', label: 'Ethics & Essay practice', icon: '🧭' },
-  { id: 'optional', label: 'Mains Optional', icon: '📚' },
-];
-
-const OPTIONAL_SUBJECTS = [
-  'Agriculture', 'Animal Husbandry & Veterinary Science', 'Anthropology', 'Botany', 'Chemistry',
-  'Civil Engineering', 'Commerce & Accountancy', 'Economics', 'Electrical Engineering', 'Geography',
-  'Geology', 'History', 'Law', 'Management', 'Mathematics', 'Mechanical Engineering', 'Medical Science',
-  'Philosophy', 'Physics', 'Political Science & International Relations', 'Psychology', 'Public Administration',
-  'Sociology', 'Statistics', 'Zoology', 'Assamese Literature', 'Bengali Literature', 'Bodo Literature',
-  'Dogri Literature', 'English Literature', 'Gujarati Literature', 'Hindi Literature', 'Kannada Literature',
-  'Kashmiri Literature', 'Konkani Literature', 'Maithili Literature', 'Malayalam Literature', 'Manipuri Literature',
-  'Marathi Literature', 'Nepali Literature', 'Odia Literature', 'Punjabi Literature', 'Sanskrit Literature',
-  'Santhali Literature', 'Sindhi Literature', 'Tamil Literature', 'Telugu Literature', 'Urdu Literature',
+const DIAGNOSTIC_BANK_META = [
+  { id: 'polity', icon: '⚖️' },
+  { id: 'economy', icon: '📈' },
+  { id: 'geography', icon: '🌏' },
+  { id: 'history', icon: '🏛️' },
+  { id: 'environment', icon: '🌱' },
+  { id: 'science', icon: '🔬' },
+  { id: 'current-affairs', icon: '📰' },
+  { id: 'csat', icon: '🧠' },
 ];
 
 const STUDY_WINDOWS = [
@@ -533,22 +513,13 @@ const SUBJECT_UNITS = {
   'current-affairs': ['Government programmes & policy', 'International relations', 'Reports, indices & institutions', 'Link news to static GS themes'],
   csat: ['Comprehension & communication', 'Logical reasoning', 'Numeracy & data interpretation', 'Timed practice and accuracy'],
   ethics: ['Ethical concepts & thinkers', 'Attitude, aptitude & emotional intelligence', 'Public-service values and case studies', 'Essay, examples & answer structure'],
-  optional: ['Official optional syllabus and PYQ analysis', 'Core theories and standard references', 'Applied themes and case studies', 'Optional-specific answer writing and revision'],
-  'prelims-gs': ['Current events of national and international importance', 'Indian history and national movement', 'Indian and world geography', 'Polity, economy, environment and general science'],
-  gs1: ['Indian heritage, art and culture', 'Modern and post-independence history', 'World history', 'Indian society, diversity and geography'],
-  gs2: ['Constitution, polity and federalism', 'Governance, transparency and services', 'Social justice and welfare', 'International relations'],
-  gs3: ['Indian economy, budgeting and agriculture', 'Science, technology and innovation', 'Environment, biodiversity and climate', 'Disaster management and internal security'],
-  gs4: ['Ethics, human values and thinkers', 'Attitude and aptitude', 'Integrity and probity in governance', 'Case studies and decision-making'],
-  essay: ['Understand the theme and command words', 'Build a balanced multi-dimensional outline', 'Use relevant examples and evidence', 'Practice timed essays and self-review'],
-  'indian-language': ['Reading comprehension', 'Precis and short writing', 'Translation to and from English', 'Grammar and clear expression in the chosen language'],
-  'english-language': ['Reading comprehension', 'Precis writing', 'Vocabulary and grammar', 'Clear, concise written expression'],
 };
 
 const DEFAULT_EXAM_PLAN = {
   prelimsDate: '',
   mainsDate: '',
   interviewDate: '',
-  subjects: ['polity', 'economy', 'geography', 'history', 'environment', 'current-affairs'],
+  subjects: [],
   optionalSubject: '',
   customOptionalSubject: '',
   studyWindows: ['morning', 'afternoon', 'evening'],
@@ -572,18 +543,6 @@ const DIAGNOSTIC_QUESTIONS = [
   { subject: 'current-affairs', prompt: 'A reliable way to revise current affairs is to:', options: ['Collect facts without context', 'Connect events to static syllabus concepts', 'Study only on the exam eve', 'Avoid revision questions'], answer: 1 },
   { subject: 'csat', prompt: 'If 20% of a number is 36, the number is:', options: ['72', '144', '180', '216'], answer: 2 },
   { subject: 'csat', prompt: 'A train covers 150 km in 3 hours. Its average speed is:', options: ['30 km/h', '45 km/h', '50 km/h', '60 km/h'], answer: 2 },
-  { subject: 'ethics', prompt: 'In a public-service ethical dilemma, the best first response is to:', options: ['Ignore the affected stakeholders', 'Identify facts, duties, stakeholders and lawful options', 'Act on personal benefit', 'Delay indefinitely'], answer: 1 },
-  { subject: 'ethics', prompt: 'Accountability in public administration most directly means:', options: ['Being answerable for decisions and outcomes', 'Avoiding written records', 'Keeping rules secret', 'Prioritizing personal discretion'], answer: 0 },
-  { subject: 'optional', prompt: 'A good optional-subject choice should primarily balance:', options: ['Syllabus fit, interest, resources and available study time', 'Popularity alone', 'A friend’s marks alone', 'The shortest title'], answer: 0 },
-  { subject: 'optional', prompt: 'A useful first step after choosing an optional is to:', options: ['Read the syllabus and analyze past questions', 'Start collecting unrelated notes', 'Avoid answer writing', 'Study only topper interviews'], answer: 0 },
-  { subject: 'prelims-gs', prompt: 'The main purpose of eliminating options in a Prelims MCQ is to:', options: ['Guess faster without reading', 'Use evidence to rule out incorrect statements', 'Always select the longest option', 'Avoid checking each statement'], answer: 1 },
-  { subject: 'gs1', prompt: 'The Dandi March of 1930 was launched against the:', options: ['Salt tax and colonial salt laws', 'Partition of Bengal', 'Rowlatt Act', 'Simon Commission'], answer: 0 },
-  { subject: 'gs2', prompt: 'Which constitutional body conducts elections to Parliament and State Legislatures?', options: ['Finance Commission', 'Election Commission of India', 'NITI Aayog', 'Central Vigilance Commission'], answer: 1 },
-  { subject: 'gs3', prompt: 'Disaster-risk reduction is strongest when it prioritizes:', options: ['Preparedness and prevention before hazards occur', 'Relief alone after a disaster', 'Ignoring local vulnerability', 'Unplanned reconstruction'], answer: 0 },
-  { subject: 'gs4', prompt: 'A civil servant facing a conflict of interest should first:', options: ['Disclose it and follow applicable rules', 'Hide it if no one asks', 'Give priority to personal benefit', 'Destroy relevant records'], answer: 0 },
-  { subject: 'essay', prompt: 'A balanced UPSC essay is strongest when it:', options: ['Repeats one viewpoint throughout', 'Builds a clear argument using multiple dimensions and evidence', 'Uses quotations instead of analysis', 'Avoids a conclusion'], answer: 1 },
-  { subject: 'indian-language', prompt: 'A strong translation should primarily preserve:', options: ['Meaning, tone and clarity in the target language', 'Word order even when it changes meaning', 'Only the number of words', 'Untranslated technical terms in every sentence'], answer: 0 },
-  { subject: 'english-language', prompt: 'In a precis, the writer should:', options: ['Add personal opinions', 'Retain the central ideas concisely in their own words', 'Copy every example', 'Change the author’s conclusion'], answer: 1 },
 ];
 
 const readLocalJson = (key, fallback) => {
@@ -668,43 +627,75 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
   }, [reminderEnabled, isHinglish]);
 
   // --- HOME TODAY'S PLAN STATE ---
-  const [todaysPlan, setTodaysPlan] = useState([
+  const localToday = new Date();
+  const todaysPlanDateKey = `${localToday.getFullYear()}-${String(localToday.getMonth() + 1).padStart(2, '0')}-${String(localToday.getDate()).padStart(2, '0')}`;
+  const todaysPlanStorageKey = `pp_todays_plan_${session?.user?.id || 'guest'}_${todaysPlanDateKey}`;
+  const defaultTodaysPlan = [
     { id: 'revise-fr', label: 'Revise: Fundamental Rights', done: false, action: 'lesson', subjectId: 'polity', chapterId: 'fundamental-rights' },
     { id: 'new-dpsp', label: 'New: Directive Principles', done: false, action: 'lesson', subjectId: 'polity', chapterId: 'directive-principles' },
     { id: 'practice-polity', label: 'Practice: 10 MCQs on Polity', done: false, action: 'practice' },
-  ]);
+  ];
+  const [todaysPlan, setTodaysPlan] = useState(() => {
+    const saved = readLocalJson(todaysPlanStorageKey, null);
+    return defaultTodaysPlan.map((task) => ({
+      ...task,
+      done: Array.isArray(saved) && typeof saved.find((item) => item?.id === task.id)?.done === 'boolean'
+        ? saved.find((item) => item?.id === task.id).done
+        : false,
+    }));
+  });
+  useEffect(() => {
+    try { localStorage.setItem(todaysPlanStorageKey, JSON.stringify(todaysPlan)); }
+    catch (error) { console.warn('Today’s study progress could not be saved locally:', error); }
+  }, [todaysPlan, todaysPlanStorageKey]);
 
   // --- PERSONAL EXAM PLAN + ADAPTIVE DIAGNOSTIC (persists for guests and signed-in users) ---
   const examPlanStorageKey = `pp_exam_plan_${session?.user?.id || 'guest'}`;
   const diagnosticStorageKey = `pp_diagnostic_${session?.user?.id || 'guest'}`;
+  const diagnosticDraftStorageKey = `pp_diagnostic_draft_${session?.user?.id || 'guest'}`;
   const performanceStorageKey = `pp_subject_performance_${session?.user?.id || 'guest'}`;
-  const aiRoadmapStorageKey = `pp_ai_roadmap_${session?.user?.id || 'guest'}`;
+  const roadmapStorageKey = `pp_api_roadmap_${session?.user?.id || 'guest'}`;
   const [examPlan, setExamPlan] = useState(() => normalizeExamPlan(
     readLocalJson(`pp_exam_plan_${session?.user?.id || 'guest'}`, {}),
     DEFAULT_EXAM_PLAN,
-    EXAM_SUBJECTS.map((subject) => subject.id),
+    null,
     STUDY_WINDOWS.map((window) => window.id)
   ));
   const [diagnosticResult, setDiagnosticResult] = useState(() => normalizeDiagnosticResult(
     readLocalJson(`pp_diagnostic_${session?.user?.id || 'guest'}`, null),
-    EXAM_SUBJECTS.map((subject) => subject.id)
+    null
   ));
   const [subjectPerformance, setSubjectPerformance] = useState(() => normalizeSubjectPerformance(
     readLocalJson(`pp_subject_performance_${session?.user?.id || 'guest'}`, {}),
-    EXAM_SUBJECTS.map((subject) => subject.id)
+    null
   ));
-  const [aiRoadmap, setAiRoadmap] = useState(() => {
-    const savedRoadmap = readLocalJson(`pp_ai_roadmap_${session?.user?.id || 'guest'}`, '');
-    return typeof savedRoadmap === 'string' ? savedRoadmap : '';
-  });
   const [isRoadmapLoading, setIsRoadmapLoading] = useState(false);
+  const [pendingRoadmapResponse, setPendingRoadmapResponse] = useState(null);
+  const [pendingRoadmapScores, setPendingRoadmapScores] = useState(null);
+  const [hasPendingCheckIn, setHasPendingCheckIn] = useState(false);
+  const [planUpdateNotice, setPlanUpdateNotice] = useState('');
   const [isEditingExamPlan, setIsEditingExamPlan] = useState(false);
+  const [examCatalog, setExamCatalog] = useState(null);
+  const [catalogLoading, setCatalogLoading] = useState(true);
+  const [catalogError, setCatalogError] = useState('');
+  const [roadmapResponse, setRoadmapResponse] = useState(() => readLocalJson(`pp_api_roadmap_${session?.user?.id || 'guest'}`, null));
+  const [countdownResponse, setCountdownResponse] = useState(null);
+  const [countdownLoading, setCountdownLoading] = useState(false);
+  const [countdownError, setCountdownError] = useState('');
+  const [studyApiError, setStudyApiError] = useState('');
+  const [lastStudyRequestMode, setLastStudyRequestMode] = useState('diagnostic');
+  const [diagnosticSubmitting, setDiagnosticSubmitting] = useState(false);
   const [diagnosticOpen, setDiagnosticOpen] = useState(false);
   const [diagnosticFinished, setDiagnosticFinished] = useState(false);
   const [diagnosticIndex, setDiagnosticIndex] = useState(0);
   const [diagnosticAnswers, setDiagnosticAnswers] = useState([]);
-  const [countdownNow, setCountdownNow] = useState(() => new Date());
-  const diagnosticQuestions = buildDiagnosticQuestions(DIAGNOSTIC_QUESTIONS, examPlan.subjects || [], 20);
+  const catalogSubjects = examCatalog?.subjects || [];
+  const catalogSubjectNames = catalogSubjects.map((subject) => subject.name);
+  const diagnosticQuestions = buildCatalogDiagnostic(
+    (examPlan.subjects || []).filter((subject) => catalogSubjectNames.includes(subject)),
+    DIAGNOSTIC_QUESTIONS,
+    20
+  );
 
   useEffect(() => {
     try {
@@ -724,6 +715,20 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
   }, [diagnosticResult, diagnosticStorageKey]);
 
   useEffect(() => {
+    if (!diagnosticOpen || diagnosticFinished || diagnosticAnswers.length === 0) return;
+    try {
+      localStorage.setItem(diagnosticDraftStorageKey, JSON.stringify({
+        subjects: examPlan.subjects,
+        answers: diagnosticAnswers,
+        index: diagnosticIndex,
+        updatedAt: new Date().toISOString(),
+      }));
+    } catch (error) {
+      console.warn('Diagnostic draft could not be saved locally:', error);
+    }
+  }, [diagnosticOpen, diagnosticFinished, diagnosticAnswers, diagnosticIndex, diagnosticDraftStorageKey, examPlan.subjects]);
+
+  useEffect(() => {
     try {
       localStorage.setItem(performanceStorageKey, JSON.stringify(subjectPerformance));
     } catch (error) {
@@ -733,83 +738,193 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
 
   useEffect(() => {
     try {
-      if (aiRoadmap) localStorage.setItem(aiRoadmapStorageKey, JSON.stringify(aiRoadmap));
-      else localStorage.removeItem(aiRoadmapStorageKey);
+      if (roadmapResponse) localStorage.setItem(roadmapStorageKey, JSON.stringify(roadmapResponse));
+      else localStorage.removeItem(roadmapStorageKey);
     } catch (error) {
-      console.warn('AI roadmap could not be saved locally:', error);
+      console.warn('Study roadmap could not be saved locally:', error);
     }
-  }, [aiRoadmap, aiRoadmapStorageKey]);
+  }, [roadmapResponse, roadmapStorageKey]);
+
+  const loadExamCatalog = async () => {
+    setCatalogLoading(true);
+    setCatalogError('');
+    try {
+      const catalog = await fetchExamCatalog(STUDY_API_URL);
+      setExamCatalog(catalog);
+      const allowedNames = new Set(catalog.subjects.map((subject) => subject.name));
+      setExamPlan((previous) => {
+        const savedSubjects = previous.subjects.filter((name) => allowedNames.has(name)).slice(0, 20);
+        const subjects = savedSubjects.length ? savedSubjects : catalog.starterSubjects.slice(0, 20);
+        return { ...previous, subjects };
+      });
+    } catch (error) {
+      setCatalogError(error.message || 'Could not load the UPSC subject catalog.');
+    } finally {
+      setCatalogLoading(false);
+    }
+  };
 
   useEffect(() => {
-    const timer = setInterval(() => setCountdownNow(new Date()), 60000);
-    return () => clearInterval(timer);
+    loadExamCatalog();
   }, []);
 
+  useEffect(() => {
+    const targetDates = {
+      prelims: examPlan.prelimsDate || null,
+      mains: examPlan.mainsDate || null,
+      interview: examPlan.interviewDate || null,
+    };
+    if (!Object.values(targetDates).some(Boolean)) {
+      setCountdownResponse(null);
+      setCountdownError('');
+      setCountdownLoading(false);
+      return undefined;
+    }
+    let cancelled = false;
+    const refreshServerCountdowns = async () => {
+      setCountdownLoading(true);
+      setCountdownError('');
+      try {
+        const data = await fetchCountdowns(STUDY_API_URL, targetDates);
+        if (!cancelled) setCountdownResponse(data.countdowns ?? data);
+      } catch (error) {
+        if (!cancelled) setCountdownError(error.message || 'Could not refresh countdowns.');
+      } finally {
+        if (!cancelled) setCountdownLoading(false);
+      }
+    };
+    const timer = setTimeout(refreshServerCountdowns, 300);
+    const dailyTimer = setInterval(refreshServerCountdowns, 24 * 60 * 60 * 1000);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      clearInterval(dailyTimer);
+    };
+  }, [examPlan.prelimsDate, examPlan.mainsDate, examPlan.interviewDate]);
+
   const startDiagnostic = () => {
-    setDiagnosticAnswers(Array(diagnosticQuestions.length).fill(null));
-    setDiagnosticIndex(0);
+    const draft = readLocalJson(diagnosticDraftStorageKey, null);
+    const canResume = draft && Array.isArray(draft.answers) &&
+      JSON.stringify(draft.subjects) === JSON.stringify(examPlan.subjects) &&
+      draft.answers.length === diagnosticQuestions.length;
+    setDiagnosticAnswers(canResume
+      ? draft.answers
+      : diagnosticQuestions.map(() => null));
+    setDiagnosticIndex(canResume ? Math.min(diagnosticQuestions.length - 1, Math.max(0, Number(draft.index) || 0)) : 0);
     setDiagnosticFinished(false);
     setDiagnosticOpen(true);
   };
 
-  const requestAiRoadmap = async (assessment, performance = subjectPerformance) => {
-    if (!assessment || !examPlan.subjects?.length) return;
-    const subjectScores = examPlan.subjects.map((subjectId) => {
-      const subject = EXAM_SUBJECTS.find((entry) => entry.id === subjectId);
-      const practice = performance[subjectId];
-      const baseline = assessment.subjectStats?.[subjectId];
-      const stats = practice?.total ? practice : baseline;
-      return {
-        subject: subjectId === 'optional'
-          ? `Mains Optional: ${examPlan.optionalSubject === '__other__' ? examPlan.customOptionalSubject || 'custom subject' : examPlan.optionalSubject || 'not selected'}`
-          : subject?.label || subjectId,
-        accuracy: stats?.total ? Math.round((stats.correct / stats.total) * 100) : null,
-        tested: Boolean(stats?.total),
-      };
-    });
-    const countdown = examPlan.prelimsDate ? getCountdown(examPlan.prelimsDate, new Date()) : null;
-    const dailyBlocks = examPlan.studyWindows?.length ? examPlan.studyWindows.join(', ') : 'no preferred time window selected';
-    const prompt = `Build a practical 7-day UPSC CSE study roadmap for an aspirant. Available study time: ${examPlan.hoursPerDay || 4} hours/day, preferably in these daily blocks: ${dailyBlocks}. Selected subjects and measured performance: ${JSON.stringify(subjectScores)}. Prelims countdown: ${countdown ? (countdown.passed ? 'date passed' : `${countdown.days} days`) : 'date not set'}. Prioritize the weakest measured areas, keep untested subjects in the rotation, and balance concept study, active recall, timed MCQs, error-log review and Mains answer writing where relevant. Return concise day-by-day actions organized into the selected morning/afternoon/evening windows, with a realistic workload; do not invent exam dates or claim guaranteed outcomes. Respond in ${backendLangPayload}.`;
-    setIsRoadmapLoading(true);
-    let timeout;
+  const saveDiagnosticAndClose = () => {
     try {
-      const controller = new AbortController();
-      timeout = setTimeout(() => controller.abort(), 15000);
-      const response = await fetch(`${BACKEND_URL}/ask`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: controller.signal,
-        body: JSON.stringify({ user_query: prompt, history: '', mode: 'chat', language: backendLangPayload }),
-      });
-      if (!response.ok) throw new Error(`Roadmap service returned ${response.status}`);
-      const data = await response.json();
-      if (!data.answer?.trim()) throw new Error('The roadmap response was empty');
-      setAiRoadmap(cleanCopy(data.answer.trim()));
+      if (!diagnosticFinished && diagnosticAnswers.length) {
+        localStorage.setItem(diagnosticDraftStorageKey, JSON.stringify({
+          subjects: examPlan.subjects,
+          answers: diagnosticAnswers,
+          index: diagnosticIndex,
+          updatedAt: new Date().toISOString(),
+        }));
+      }
     } catch (error) {
-      console.warn('AI roadmap generation skipped:', error);
-      setAiRoadmap('AI suggestions are temporarily unavailable. Your local subject priorities are still saved and will keep adapting to your diagnostic and practice scores.');
+      console.warn('Diagnostic draft could not be saved locally:', error);
+    }
+    setDiagnosticOpen(false);
+  };
+
+  const makeStudyPayload = (scores) => buildStudyPayload({
+    selectedSubjects: examPlan.subjects.filter((subject) => catalogSubjectNames.includes(subject)),
+    scores,
+    dailyStudyMinutes: Math.round(Number(examPlan.hoursPerDay || 4) * 60),
+    targetDates: {
+      prelims: examPlan.prelimsDate || null,
+      mains: examPlan.mainsDate || null,
+      interview: examPlan.interviewDate || null,
+    },
+  });
+
+  const requestStudyRoadmap = async (scores, mode = 'roadmap') => {
+    if (!examCatalog || examPlan.subjects.length === 0) {
+      setStudyApiError('Load the exam catalog and choose at least one subject before submitting.');
+      return;
+    }
+    setIsRoadmapLoading(true);
+    setDiagnosticSubmitting(mode === 'diagnostic');
+    setLastStudyRequestMode(mode);
+    setStudyApiError('');
+    try {
+      const payload = makeStudyPayload(scores);
+      const response = mode === 'diagnostic'
+        ? await submitDiagnostic(STUDY_API_URL, payload)
+        : await refreshRoadmap(STUDY_API_URL, payload);
+      const serverScores = response.diagnostic?.scores || scores;
+      const serverOverall = Number(response.diagnostic?.overall_percent);
+      const overall = Number.isFinite(serverOverall)
+        ? Math.round(serverOverall)
+        : Math.round(Object.values(serverScores).reduce((sum, value) => sum + Number(value), 0) / Math.max(1, Object.keys(serverScores).length));
+      if (mode === 'diagnostic') {
+        setDiagnosticResult((previous) => ({
+          ...(previous || {}),
+          completedAt: previous?.completedAt || new Date().toISOString(),
+          correct: overall,
+          total: 100,
+          scores: serverScores,
+          subjectStats: Object.fromEntries(Object.entries(serverScores).map(([subject, value]) => [subject, { correct: Number(value), total: 100 }])),
+        }));
+        setRoadmapResponse(response);
+        setPlanUpdateNotice('Your first roadmap is ready from your diagnostic baseline.');
+      } else {
+        setPendingRoadmapResponse(response);
+        setPendingRoadmapScores(serverScores);
+      }
+    } catch (error) {
+      setStudyApiError(error.message || 'Could not update your study plan. Your scores are saved on this device; retry when online.');
     } finally {
-      clearTimeout(timeout);
       setIsRoadmapLoading(false);
+      setDiagnosticSubmitting(false);
     }
   };
 
-  const completeDiagnostic = () => {
-    const subjectStats = {};
-    diagnosticQuestions.forEach((question, index) => {
-      if (!subjectStats[question.subject]) subjectStats[question.subject] = { correct: 0, total: 0 };
-      subjectStats[question.subject].total += 1;
-      if (diagnosticAnswers[index] === question.answer) subjectStats[question.subject].correct += 1;
-    });
+  const completeDiagnostic = (answers = diagnosticAnswers) => {
+    try { localStorage.removeItem(diagnosticDraftStorageKey); } catch {}
+    const scores = calculateUpscSubjectScores(diagnosticQuestions, answers);
+    const overall = Math.round(Object.values(scores).reduce((sum, value) => sum + value, 0) / Math.max(1, Object.keys(scores).length));
     const result = {
       completedAt: new Date().toISOString(),
-      correct: diagnosticQuestions.reduce((total, question, index) => total + (diagnosticAnswers[index] === question.answer ? 1 : 0), 0),
-      total: diagnosticQuestions.length,
-      subjectStats,
+      correct: overall,
+      total: 100,
+      scores,
+      subjectStats: Object.fromEntries(Object.entries(scores).map(([subject, value]) => [subject, { correct: value, total: 100 }])),
     };
     setDiagnosticResult(result);
-    requestAiRoadmap(result);
     setDiagnosticFinished(true);
+    requestStudyRoadmap(scores, 'diagnostic');
+  };
+
+  const handleRefreshRoadmap = () => {
+    const scores = { ...(diagnosticResult?.scores || {}) };
+    examPlan.subjects.forEach((subject) => {
+      const performance = subjectPerformance[subject];
+      if (performance?.total > 0) scores[subject] = Math.round((performance.correct / performance.total) * 100);
+    });
+    setHasPendingCheckIn(false);
+    requestStudyRoadmap(scores, 'roadmap');
+  };
+
+  const applyPendingRoadmap = () => {
+    if (pendingRoadmapResponse) {
+      setRoadmapResponse(pendingRoadmapResponse);
+      setDiagnosticResult((previous) => previous ? {
+        ...previous,
+        scores: pendingRoadmapScores || previous.scores,
+        subjectStats: Object.fromEntries(Object.entries(pendingRoadmapScores || previous.scores || {}).map(([subject, value]) => [subject, { correct: Number(value), total: 100 }])),
+        correct: Math.round(Object.values(pendingRoadmapScores || previous.scores || {}).reduce((sum, value) => sum + Number(value), 0) / Math.max(1, Object.keys(pendingRoadmapScores || previous.scores || {}).length)),
+        total: 100,
+      } : previous);
+      setPlanUpdateNotice('Roadmap updated from your latest check-in.');
+    }
+    setPendingRoadmapResponse(null);
+    setPendingRoadmapScores(null);
+    setHasPendingCheckIn(false);
   };
 
   const updateExamPlan = (field, value) => setExamPlan((previous) => ({ ...previous, [field]: value }));
@@ -861,7 +976,7 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
     const handleDialogKey = (event) => {
       if (event.key === 'Escape') {
         event.preventDefault();
-        setDiagnosticOpen(false);
+        saveDiagnosticAndClose();
         return;
       }
       if (event.key !== 'Tab') return;
@@ -914,6 +1029,21 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
       setSelectedLesson(null);
     }
     setActiveTab(tabName);
+  };
+
+  const startTodaysPlan = () => {
+    const nextTask = todaysPlan.find((task) => !task.done) || todaysPlan[0];
+    if (!nextTask) return;
+    if (nextTask.action === 'practice') {
+      handleTabChange('practice');
+      return;
+    }
+    const subjectId = nextTask.subjectId || 'polity';
+    const subject = SUBJECTS_DATA.find((entry) => entry.id === subjectId);
+    const chapter = subject?.chapters.find((entry) => entry.id === nextTask.chapterId);
+    handleTabChange('learn');
+    setSelectedSubjectId(subjectId);
+    if (chapter) openLesson(chapter);
   };
 
   // --- XP & STREAK LOGIC ---
@@ -1064,7 +1194,7 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
       },
     ]);
     if (!error) {
-      confetti({ particleCount: 150, spread: 60, colors: ['#FF6B00', '#10B981', '#1A2332'] });
+      confetti({ particleCount: 150, spread: 60, colors: ['#94673C', '#5B795F', '#183A37'] });
       updateXP(25, 'mastery');
       fetchData();
       alert(
@@ -1161,7 +1291,7 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
               { title: topicTitle, status: 'Mastered', notes: topicSummary, user_id: session.user.id },
             ]);
             if (!error) {
-              confetti({ particleCount: 150, spread: 60, colors: ['#FF6B00', '#10B981', '#1A2332'] });
+              confetti({ particleCount: 150, spread: 60, colors: ['#94673C', '#5B795F', '#183A37'] });
               updateXP(25, 'mastery');
               fetchData();
             }
@@ -1281,7 +1411,7 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
     const earnedXP = passed ? 10 : 5;
 
     if (finalScore >= 7) {
-      confetti({ particleCount: 150, spread: 60, colors: ['#FF6B00', '#10B981', '#1A2332'] });
+      confetti({ particleCount: 150, spread: 60, colors: ['#94673C', '#5B795F', '#183A37'] });
     }
 
     let aiSwot = 'Strengths: Good conceptual grasp.\nWeakness: Needs deeper article revision.';
@@ -1305,19 +1435,22 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
       console.error('SWOT reflection skipped');
     }
 
-    const matchedSubject = matchQuizSubject(quizTitle, EXAM_SUBJECTS);
+    const catalogMatchers = catalogSubjects.map((subject) => ({ id: subject.name, label: subject.name }));
+    const exactQuizSubject = matchQuizSubject(quizTitle, catalogMatchers);
+    const quizBankId = findDiagnosticBankId(quizTitle);
+    const matchedSubject = catalogSubjects.find((subject) => subject.name === exactQuizSubject?.id) ||
+      (quizBankId ? catalogSubjects.find((subject) => findDiagnosticBankId(subject.name) === quizBankId) : null);
     if (matchedSubject && quiz.length > 0) {
-      const prior = subjectPerformance[matchedSubject.id] || { correct: 0, total: 0, attempts: 0 };
-      const nextPerformance = {
-        ...subjectPerformance,
-        [matchedSubject.id]: {
+      const prior = subjectPerformance[matchedSubject.name] || { correct: 0, total: 0, attempts: 0 };
+      setSubjectPerformance((previous) => ({
+        ...previous,
+        [matchedSubject.name]: {
           correct: prior.correct + finalScore,
           total: prior.total + quiz.length,
           attempts: prior.attempts + 1,
         },
-      };
-      setSubjectPerformance(nextPerformance);
-      if (diagnosticResult) requestAiRoadmap(diagnosticResult, nextPerformance);
+      }));
+      setHasPendingCheckIn(true);
     }
 
     if (session?.user) {
@@ -1349,31 +1482,42 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
     : diagnosticResult?.total
       ? Math.round((diagnosticResult.correct / diagnosticResult.total) * 100)
       : null;
-  const selectedOptionalSubject = examPlan.optionalSubject === '__other__'
-    ? examPlan.customOptionalSubject?.trim()
-    : examPlan.optionalSubject;
-  const selectedExamSubjects = EXAM_SUBJECTS
-    .filter((subject) => (examPlan.subjects || []).includes(subject.id))
-    .map((subject) => subject.id === 'optional' && selectedOptionalSubject
-      ? { ...subject, label: `Mains Optional · ${selectedOptionalSubject}` }
-      : subject);
+  const selectedExamSubjects = catalogSubjects
+    .filter((subject) => (examPlan.subjects || []).includes(subject.name))
+    .map((subject) => {
+      const bankId = findDiagnosticBankId(subject.name);
+      const bankMeta = DIAGNOSTIC_BANK_META.find((entry) => entry.id === bankId);
+      return { ...subject, id: subject.name, label: subject.name, icon: bankMeta?.icon || '📘', bankId };
+    });
   const selectedStudyWindows = STUDY_WINDOWS.filter((window) => (examPlan.studyWindows || []).includes(window.id));
-  const getSubjectAccuracy = (subjectId) => {
-    const practice = subjectPerformance[subjectId];
+  const getSubjectAccuracy = (subjectName) => {
+    const practice = subjectPerformance[subjectName];
     if (practice?.total > 0) return Math.round((practice.correct / practice.total) * 100);
-    const baseline = diagnosticResult?.subjectStats?.[subjectId];
+    const scoreFromDiagnostic = Number(diagnosticResult?.scores?.[subjectName]);
+    if (Number.isFinite(scoreFromDiagnostic)) return scoreFromDiagnostic;
+    const baseline = diagnosticResult?.subjectStats?.[subjectName];
     if (baseline?.total > 0) return Math.round((baseline.correct / baseline.total) * 100);
     return null;
   };
+  const hasCompleteBaseline = selectedExamSubjects.length > 0 && selectedExamSubjects.every((subject) =>
+    Number.isFinite(Number(diagnosticResult?.scores?.[subject.name]))
+  );
+  const subjectMetrics = [
+    ...selectedExamSubjects.map((subject) => ({ name: subject.name, score: getSubjectAccuracy(subject.name) })),
+    ...Object.entries(subjectPerformance)
+      .filter(([name]) => !selectedExamSubjects.some((subject) => subject.name === name))
+      .map(([name, performance]) => ({ name, score: performance.total > 0 ? Math.round((performance.correct / performance.total) * 100) : null })),
+  ].filter((subject) => subject.score !== null && Number.isFinite(subject.score));
+  const strongestSubjects = [...subjectMetrics].filter((subject) => subject.score >= 70).sort((a, b) => b.score - a.score).slice(0, 3);
+  const growthSubjects = [...subjectMetrics].sort((a, b) => a.score - b.score).slice(0, 3);
   const roadmapSubjects = rankSubjects(selectedExamSubjects, getSubjectAccuracy);
   const weakestSubject = roadmapSubjects.find((subject) => getSubjectAccuracy(subject.id) !== null) || roadmapSubjects[0];
   const examMilestones = [
-    { id: 'prelimsDate', label: 'Prelims', icon: '🎯', date: examPlan.prelimsDate },
-    { id: 'mainsDate', label: 'Mains', icon: '📝', date: examPlan.mainsDate },
-    { id: 'interviewDate', label: 'Interview', icon: '🎙️', date: examPlan.interviewDate },
-  ].map((milestone) => ({ ...milestone, countdown: getCountdown(milestone.date, countdownNow) }));
-  const nextMilestone = examMilestones.find((milestone) => milestone.countdown && !milestone.countdown.passed) ||
-    [...examMilestones].reverse().find((milestone) => milestone.countdown);
+    { id: 'prelims', label: 'Prelims', icon: '🎯', date: examPlan.prelimsDate },
+    { id: 'mains', label: 'Mains', icon: '📝', date: examPlan.mainsDate },
+    { id: 'interview', label: 'Interview', icon: '🎙️', date: examPlan.interviewDate },
+  ].map((milestone) => ({ ...milestone, countdown: countdownResponse?.[milestone.id] || null }));
+  const nextMilestone = examMilestones.find((milestone) => milestone.countdown?.status === 'upcoming') || null;
 
   const masteredTitlesSet = new Set(vault.map((v) => v.title.toLowerCase()));
   const politySubject = SUBJECTS_DATA[0];
@@ -1503,14 +1647,14 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
 
   // --- UI RENDER ---
   return (
-    <div className="h-[100dvh] w-full bg-[#FFFFFF] dark:bg-[#0F1724] text-[#4B5563] dark:text-[#D1D5DB] font-sans overflow-hidden flex flex-col relative transition-colors duration-200">
+    <div className="app-shell h-[100dvh] w-full bg-[#FBF8F1] dark:bg-[#102724] text-[#52625B] dark:text-[#D6D0C3] font-sans overflow-hidden flex flex-col relative transition-colors duration-200">
       {/* TOP HEADER */}
-      <header className="shrink-0 px-4 sm:px-5 py-3 flex justify-between items-center z-40 bg-[#FFFFFF] dark:bg-[#1A2332] border-b border-[#E5E7EB] dark:border-[#283548]">
+      <header className="app-header shrink-0 h-[72px] px-4 sm:px-6 flex justify-between items-center z-40 bg-[#FBF8F1] dark:bg-[#183A37] border-b border-[#E4DDD0] dark:border-[#38534F]">
         <div className="flex items-center gap-3">
           <button
             onClick={() => setIsSidebarOpen(true)}
             aria-label="Open menu"
-            className="text-[#1A2332] dark:text-white hover:text-[#FF6B00] transition p-1.5 rounded-[12px] hover:bg-[#F9FAFB] dark:hover:bg-[#243044]"
+            className="lg:hidden text-[#183A37] dark:text-white hover:text-[#94673C] transition p-1.5 rounded-[12px] hover:bg-[#F2EEE4] dark:hover:bg-[#224641]"
           >
             <svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
               <line x1="3" y1="12" x2="21" y2="12" />
@@ -1520,11 +1664,11 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
           </button>
           <div>
             <div className="flex items-center gap-2">
-              <span className="w-2.5 h-2.5 rounded-full bg-[#FF6B00]" />
-              <h1 className="type-brand text-[#1A2332] dark:text-white">PolicyPath</h1>
+              <span className="brand-mark" aria-hidden="true"><span>✦</span></span>
+              <h1 className="type-brand text-[#183A37] dark:text-white">PolicyPath</h1>
             </div>
-            <p className="text-[11px] text-[#6B7280] dark:text-[#9CA3AF] leading-tight hidden sm:block">
-              Your free AI mentor for UPSC
+            <p className="text-[11px] text-[#737C72] dark:text-[#918D81] leading-tight hidden sm:block">
+              A thoughtful way to prepare for UPSC
             </p>
           </div>
         </div>
@@ -1534,7 +1678,7 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
           <button
             onClick={toggleLanguage}
             aria-label="Toggle language"
-            className="px-2.5 py-1.5 rounded-[12px] border border-[#E5E7EB] dark:border-[#283548] bg-[#F9FAFB] dark:bg-[#0F1724] text-[12px] font-semibold text-[#FF6B00] hover:border-[#FF6B00] transition"
+            className="px-2.5 py-1.5 rounded-[12px] border border-[#E4DDD0] dark:border-[#38534F] bg-[#F2EEE4] dark:bg-[#102724] text-[12px] font-semibold text-[#94673C] hover:border-[#94673C] transition"
           >
             🌐 {language}
           </button>
@@ -1543,17 +1687,56 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
           <button
             onClick={toggleDarkMode}
             aria-label="Toggle dark mode"
-            className="px-2.5 py-1.5 rounded-[12px] border border-[#E5E7EB] dark:border-[#283548] bg-[#F9FAFB] dark:bg-[#0F1724] text-[12px] font-medium text-[#111827] dark:text-[#F9FAFB] hover:border-[#FF6B00] transition flex items-center gap-1"
+            className="px-2.5 py-1.5 rounded-[12px] border border-[#E4DDD0] dark:border-[#38534F] bg-[#F2EEE4] dark:bg-[#102724] text-[12px] font-medium text-[#1E302D] dark:text-[#F2EEE4] hover:border-[#94673C] transition flex items-center gap-1"
           >
             <span>{isDarkMode ? '☀️' : '🌙'}</span>
             <span className="hidden sm:inline">{isDarkMode ? 'Light' : 'Dark'}</span>
           </button>
 
-          <div className="text-[11px] font-bold bg-[#1A2332] text-white px-2.5 py-1 rounded-[12px] tracking-wider">
-            BETA
+          <div className="studio-badge text-[10px] font-bold bg-[#183A37] text-white px-2.5 py-1 rounded-full tracking-[0.14em]">
+            STUDY STUDIO
           </div>
         </div>
       </header>
+
+      <aside className="desktop-rail hidden lg:flex" aria-label="Main navigation">
+        <div className="rail-section-label">YOUR STUDY SPACE</div>
+        <nav className="rail-nav" aria-label="Study sections">
+          {navTabs.map((tab) => {
+            const isActive = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                onClick={() => handleTabChange(tab.id)}
+                aria-current={isActive ? 'page' : undefined}
+                className={`rail-link ${isActive ? 'is-active' : ''}`}
+              >
+                <span className="rail-icon">{isActive ? tab.filledIcon : tab.outlineIcon}</span>
+                <span>{tab.label}</span>
+                {tab.id === 'home' && isActive && <span className="rail-current-dot" aria-hidden="true" />}
+              </button>
+            );
+          })}
+        </nav>
+        <div className="rail-divider" />
+        <div className="rail-section-label">YOUR COMMUNITY</div>
+        <button onClick={() => handleTabChange('leaderboard')} className={`rail-link ${activeTab === 'leaderboard' ? 'is-active' : ''}`} aria-current={activeTab === 'leaderboard' ? 'page' : undefined}>
+          <span className="rail-icon" aria-hidden="true">♧</span><span>Hall of learners</span>
+        </button>
+        <button onClick={() => handleTabChange('profile')} className={`rail-link ${activeTab === 'profile' ? 'is-active' : ''}`} aria-current={activeTab === 'profile' ? 'page' : undefined}>
+          <span className="rail-icon" aria-hidden="true">◉</span><span>My learner profile</span>
+        </button>
+        <div className="rail-invite-card">
+          <div className="rail-invite-mark" aria-hidden="true">✦</div>
+          <div className="rail-invite-title">Better, together.</div>
+          <p>Invite a study partner and keep each other moving.</p>
+          <button onClick={handleShareApp}>Invite a friend <span aria-hidden="true">↗</span></button>
+        </div>
+        <div className="rail-user">
+          <div className="rail-avatar">{session ? firstName.charAt(0).toUpperCase() : '✦'}</div>
+          <div className="min-w-0"><div className="rail-user-name">{session ? displayName : 'Future Officer'}</div><div className="rail-user-meta">{streakCount > 0 ? `${streakCount}-day study streak` : 'Your journey starts here'}</div></div>
+        </div>
+      </aside>
 
       {/* ===================================================================== */}
       {/* SIDEBAR / PROFILE DRAWER                                              */}
@@ -1566,56 +1749,56 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               onClick={() => setIsSidebarOpen(false)}
-              className="fixed inset-0 bg-[#111827]/50 z-50"
+              className="fixed inset-0 bg-[#1E302D]/50 z-50"
             />
             <motion.div
               initial={{ x: '-100%' }}
               animate={{ x: 0 }}
               exit={{ x: '-100%' }}
               transition={{ type: 'spring', damping: 28, stiffness: 260 }}
-              className="fixed top-0 left-0 bottom-0 w-4/5 max-w-xs bg-[#FFFFFF] dark:bg-[#1A2332] border-r border-[#E5E7EB] dark:border-[#283548] z-50 flex flex-col p-5 shadow-xl overflow-y-auto"
+              className="fixed top-0 left-0 bottom-0 w-4/5 max-w-xs bg-[#FBF8F1] dark:bg-[#183A37] border-r border-[#E4DDD0] dark:border-[#38534F] z-50 flex flex-col p-5 shadow-xl overflow-y-auto"
             >
               <div className="flex justify-end">
                 <button
                   onClick={() => setIsSidebarOpen(false)}
-                  className="text-[12px] font-medium text-[#6B7280] hover:text-[#111827] dark:hover:text-white px-2.5 py-1 rounded-[12px] hover:bg-[#F9FAFB] dark:hover:bg-[#243044] transition"
+                  className="text-[12px] font-medium text-[#737C72] hover:text-[#1E302D] dark:hover:text-white px-2.5 py-1 rounded-[12px] hover:bg-[#F2EEE4] dark:hover:bg-[#224641] transition"
                 >
                   ╳ Close
                 </button>
               </div>
 
-              <div className="mt-2 pb-5 border-b border-[#E5E7EB] dark:border-[#283548]">
+              <div className="mt-2 pb-5 border-b border-[#E4DDD0] dark:border-[#38534F]">
                 <div className="flex items-center gap-3.5">
-                  <div className="w-12 h-12 rounded-[12px] bg-[#1A2332] text-white flex items-center justify-center text-xl font-bold shrink-0">
+                  <div className="w-12 h-12 rounded-[12px] bg-[#183A37] text-white flex items-center justify-center text-xl font-bold shrink-0">
                     {session ? firstName.charAt(0).toUpperCase() : '👤'}
                   </div>
                   <div className="min-w-0">
-                    <h3 className="type-h3 font-semibold text-[#111827] dark:text-white truncate">
+                    <h3 className="type-h3 font-semibold text-[#1E302D] dark:text-white truncate">
                       {session ? displayName : 'Future Officer'}
                     </h3>
                     {isEmptyProgress ? (
-                      <div className="type-caption text-[#10B981] font-semibold mt-0.5">
+                      <div className="type-caption text-[#5B795F] font-semibold mt-0.5">
                         {isHinglish ? 'Aaj se shuru karte hain! 💪' : "Let's start today! 💪"}
                       </div>
                     ) : (
-                      <div className="type-caption text-[#FF6B00] font-medium mt-0.5">
+                      <div className="type-caption text-[#94673C] font-medium mt-0.5">
                         🔥 {streakCount}-day streak
                       </div>
                     )}
                   </div>
                 </div>
 
-                <div className="mt-4 bg-[#F9FAFB] dark:bg-[#0F1724] p-3 rounded-[12px] border border-[#E5E7EB] dark:border-[#283548]">
-                  <div className="text-[12px] font-medium text-[#111827] dark:text-white mb-1.5">
+                <div className="mt-4 bg-[#F2EEE4] dark:bg-[#102724] p-3 rounded-[12px] border border-[#E4DDD0] dark:border-[#38534F]">
+                  <div className="text-[12px] font-medium text-[#1E302D] dark:text-white mb-1.5">
                     {isEmptyProgress
                       ? isHinglish
                         ? 'Aaj se shuru karte hain! 💪'
                         : "Start your first topic to earn XP! 💪"
                       : `⭐ ${totalXP} XP — Level ${currentLevel}: ${levelTitle}`}
                   </div>
-                  <div className="w-full h-2 bg-[#E5E7EB] dark:bg-[#283548] rounded-full overflow-hidden">
+                  <div className="w-full h-2 bg-[#E4DDD0] dark:bg-[#38534F] rounded-full overflow-hidden">
                     <div
-                      className="h-full bg-[#10B981] rounded-full transition-all duration-300"
+                      className="h-full bg-[#5B795F] rounded-full transition-all duration-300"
                       style={{ width: `${xpInCurrentLevel}%` }}
                     />
                   </div>
@@ -1628,42 +1811,42 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
               <div className="py-4 space-y-1 flex-1">
                 <button
                   onClick={() => handleTabChange('progress')}
-                  className="w-full flex items-center gap-3 text-left px-3 py-2.5 rounded-[12px] hover:bg-[#F9FAFB] dark:hover:bg-[#243044] text-[15px] text-[#374151] dark:text-white transition"
+                  className="w-full flex items-center gap-3 text-left px-3 py-2.5 rounded-[12px] hover:bg-[#F2EEE4] dark:hover:bg-[#224641] text-[15px] text-[#43544E] dark:text-white transition"
                 >
                   <span>📊</span>
                   <span>My Progress</span>
                 </button>
                 <button
                   onClick={() => handleTabChange('home')}
-                  className="w-full flex items-center gap-3 text-left px-3 py-2.5 rounded-[12px] hover:bg-[#F9FAFB] dark:hover:bg-[#243044] text-[15px] text-[#374151] dark:text-white transition"
+                  className="w-full flex items-center gap-3 text-left px-3 py-2.5 rounded-[12px] hover:bg-[#F2EEE4] dark:hover:bg-[#224641] text-[15px] text-[#43544E] dark:text-white transition"
                 >
                   <span>📖</span>
                   <span>Study Plan</span>
                 </button>
                 <button
                   onClick={() => handleTabChange('leaderboard')}
-                  className="w-full flex items-center gap-3 text-left px-3 py-2.5 rounded-[12px] hover:bg-[#F9FAFB] dark:hover:bg-[#243044] text-[15px] text-[#374151] dark:text-white transition"
+                  className="w-full flex items-center gap-3 text-left px-3 py-2.5 rounded-[12px] hover:bg-[#F2EEE4] dark:hover:bg-[#224641] text-[15px] text-[#43544E] dark:text-white transition"
                 >
                   <span>🏆</span>
                   <span>Hall of Fame</span>
                 </button>
                 <button
                   onClick={() => handleTabChange('learn')}
-                  className="w-full flex items-center gap-3 text-left px-3 py-2.5 rounded-[12px] hover:bg-[#F9FAFB] dark:hover:bg-[#243044] text-[15px] text-[#374151] dark:text-white transition"
+                  className="w-full flex items-center gap-3 text-left px-3 py-2.5 rounded-[12px] hover:bg-[#F2EEE4] dark:hover:bg-[#224641] text-[15px] text-[#43544E] dark:text-white transition"
                 >
                   <span>🔖</span>
                   <span>Topics You Know ✅</span>
                 </button>
                 <button
                   onClick={() => handleTabChange('profile')}
-                  className="w-full flex items-center gap-3 text-left px-3 py-2.5 rounded-[12px] hover:bg-[#F9FAFB] dark:hover:bg-[#243044] text-[15px] text-[#374151] dark:text-white transition"
+                  className="w-full flex items-center gap-3 text-left px-3 py-2.5 rounded-[12px] hover:bg-[#F2EEE4] dark:hover:bg-[#224641] text-[15px] text-[#43544E] dark:text-white transition"
                 >
                   <span>📋</span>
                   <span>My Student ID</span>
                 </button>
                 <button
                   onClick={handleEnableReminders}
-                  className="w-full flex items-center justify-between px-3 py-2.5 rounded-[12px] hover:bg-[#F9FAFB] dark:hover:bg-[#243044] text-[15px] text-[#374151] dark:text-white transition"
+                  className="w-full flex items-center justify-between px-3 py-2.5 rounded-[12px] hover:bg-[#F2EEE4] dark:hover:bg-[#224641] text-[15px] text-[#43544E] dark:text-white transition"
                 >
                   <span className="flex items-center gap-3">
                     <span>🔔</span>
@@ -1671,7 +1854,7 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
                   </span>
                   <span
                     className={`text-[12px] font-semibold ${
-                      reminderEnabled ? 'text-[#10B981]' : 'text-[#9CA3AF]'
+                      reminderEnabled ? 'text-[#5B795F]' : 'text-[#918D81]'
                     }`}
                   >
                     {reminderEnabled ? '8 PM · app open' : 'Off'}
@@ -1679,7 +1862,7 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
                 </button>
                 <button
                   onClick={toggleDarkMode}
-                  className="w-full flex items-center justify-between px-3 py-2.5 rounded-[12px] hover:bg-[#F9FAFB] dark:hover:bg-[#243044] text-[15px] text-[#374151] dark:text-white transition"
+                  className="w-full flex items-center justify-between px-3 py-2.5 rounded-[12px] hover:bg-[#F2EEE4] dark:hover:bg-[#224641] text-[15px] text-[#43544E] dark:text-white transition"
                 >
                   <span className="flex items-center gap-3">
                     <span>⚙️</span>
@@ -1689,29 +1872,29 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
                 </button>
                 <button
                   onClick={toggleLanguage}
-                  className="w-full flex items-center justify-between px-3 py-2.5 rounded-[12px] hover:bg-[#F9FAFB] dark:hover:bg-[#243044] text-[15px] text-[#374151] dark:text-white transition"
+                  className="w-full flex items-center justify-between px-3 py-2.5 rounded-[12px] hover:bg-[#F2EEE4] dark:hover:bg-[#224641] text-[15px] text-[#43544E] dark:text-white transition"
                 >
                   <span className="flex items-center gap-3">
                     <span>🌐</span>
                     <span>Language</span>
                   </span>
-                  <span className="text-[12px] font-semibold text-[#FF6B00]">{language}</span>
+                  <span className="text-[12px] font-semibold text-[#94673C]">{language}</span>
                 </button>
                 <button
                   onClick={() => {
                     setIsSidebarOpen(false);
                     setShowHelpModal(true);
                   }}
-                  className="w-full flex items-center gap-3 text-left px-3 py-2.5 rounded-[12px] hover:bg-[#F9FAFB] dark:hover:bg-[#243044] text-[15px] text-[#374151] dark:text-white transition"
+                  className="w-full flex items-center gap-3 text-left px-3 py-2.5 rounded-[12px] hover:bg-[#F2EEE4] dark:hover:bg-[#224641] text-[15px] text-[#43544E] dark:text-white transition"
                 >
                   <span>❓</span>
                   <span>Help & Feedback</span>
                 </button>
               </div>
 
-              <div className="pt-4 border-t border-[#E5E7EB] dark:border-[#283548] space-y-3">
-                <div className="bg-[#10B981]/10 border border-[#10B981]/20 rounded-[12px] p-3">
-                  <div className="text-[12px] font-semibold text-[#10B981]">
+              <div className="pt-4 border-t border-[#E4DDD0] dark:border-[#38534F] space-y-3">
+                <div className="bg-[#5B795F]/10 border border-[#5B795F]/20 rounded-[12px] p-3">
+                  <div className="text-[12px] font-semibold text-[#5B795F]">
                     🆓 PolicyPath is FREE forever
                   </div>
                   <div className="type-caption mt-0.5">Your free AI mentor for UPSC</div>
@@ -1719,7 +1902,7 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
 
                 <button
                   onClick={handleShareApp}
-                  className="w-full bg-[#F9FAFB] dark:bg-[#0F1724] hover:border-[#FF6B00] border border-[#E5E7EB] dark:border-[#283548] text-[#111827] dark:text-white font-medium py-2.5 rounded-[12px] text-[14px] transition"
+                  className="w-full bg-[#F2EEE4] dark:bg-[#102724] hover:border-[#94673C] border border-[#E4DDD0] dark:border-[#38534F] text-[#1E302D] dark:text-white font-medium py-2.5 rounded-[12px] text-[14px] transition"
                 >
                   Refer a friend 📤
                 </button>
@@ -1737,7 +1920,7 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
                 ) : (
                   <button
                     onClick={triggerAuth}
-                    className="w-full bg-[#FF6B00] hover:bg-[#E66000] text-white font-semibold py-2.5 rounded-[12px] text-[14px] transition"
+                    className="w-full bg-[#94673C] hover:bg-[#79512E] text-white font-semibold py-2.5 rounded-[12px] text-[14px] transition"
                   >
                     Sign in / Register
                   </button>
@@ -1751,48 +1934,58 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
       {/* ===================================================================== */}
       {/* MAIN CONTENT AREA (pb-40 CLEARS BOTH BOTTOM NAV AND FLOATING FAB)       */}
       {/* ===================================================================== */}
-      <main className="flex-1 min-h-0 overflow-y-auto pb-40 scroll-smooth bg-[#FFFFFF] dark:bg-[#0F1724]">
+      <main className="app-main flex-1 min-h-0 overflow-y-auto pb-40 scroll-smooth bg-[#FBF8F1] dark:bg-[#102724]">
         {/* ------------------------------------------------------------------- */}
         {/* HOME SCREEN                                                         */}
         {/* ------------------------------------------------------------------- */}
         {activeTab === 'home' && (
-          <div className="max-w-xl mx-auto p-5 space-y-5 animate-fade-in">
-            <div>
-              <h1 className="type-h1">
-                {isHinglish ? `Namaste, ${firstName}! 🙏` : `Welcome, ${firstName}! 👋`}
-              </h1>
-              <p className="type-body mt-0.5">
-                {streakCount > 0
-                  ? `Day ${streakCount} of your UPSC journey`
-                  : isHinglish
-                  ? 'Lakhs aspirants ke saath aap bhi UPSC ki tayyari karo — bilkul free'
-                  : 'Start your UPSC preparation today — 100% free'}
-              </p>
-              <div className="inline-flex items-center gap-1.5 mt-2 px-3 py-1 rounded-[12px] bg-[#FF6B00]/10 text-[#FF6B00] text-[12px] font-semibold">
-                {streakCount > 0 ? (
-                  <>
-                    <span>🔥</span>
-                    <span>{streakCount}-day streak — keep going!</span>
-                  </>
-                ) : (
-                  <span>
-                    {isHinglish ? 'Aaj se shuru karte hain! 💪' : "Let's start your streak today! 💪"}
-                  </span>
-                )}
+          <div className="home-dashboard max-w-xl mx-auto p-5 space-y-5 animate-fade-in">
+            <section className="home-welcome home-hero" aria-labelledby="home-welcome-title">
+              <div className="hero-ornament" aria-hidden="true"><span>✦</span><i /><i /><i /></div>
+              <div className="home-hero-copy">
+                <div className="hero-kicker"><span className="hero-kicker-mark">✦</span> YOUR CIVIL SERVICES STUDY SPACE</div>
+                <h1 id="home-welcome-title" className="hero-title">
+                  {isHinglish ? `Namaste, ${firstName}.` : `A thoughtful path, ${firstName}.`}
+                </h1>
+                <p className="hero-description">
+                  {isHinglish
+                    ? 'Ek focused step, har din. Aaj ki tayyari ko aapke bade goal ke kareeb le chalte hain.'
+                    : 'One focused step at a time. Build the clarity, consistency, and confidence your goal deserves.'}
+                </p>
+                <div className="hero-actions">
+                  <button onClick={startTodaysPlan} className="hero-primary-action">
+                    {isHinglish ? (session ? 'Aaj ka focus shuru karein' : 'Sign in karke shuru karein') : (session ? 'Begin today’s focus' : 'Sign in to begin')} <span aria-hidden="true">→</span>
+                  </button>
+                  <button
+                    onClick={() => {
+                      setIsEditingExamPlan(true);
+                      requestAnimationFrame(() => document.getElementById('exam-plan-title')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+                    }}
+                    className="hero-secondary-action"
+                  >{isHinglish ? 'Apna plan set karein' : 'Personalize your plan'}</button>
+                </div>
               </div>
-            </div>
+              <div className="hero-progress-card" aria-label={streakCount > 0 ? `${streakCount}-day study streak` : `${todaysPlan.filter((task) => task.done).length} of ${todaysPlan.length} focus steps complete`}>
+                <div className="hero-progress-seal" aria-hidden="true">✧</div>
+                <div className="hero-progress-eyebrow">YOUR RHYTHM</div>
+                <div className="hero-progress-number">{streakCount > 0 ? streakCount : todaysPlan.filter((task) => task.done).length}</div>
+                <div className="hero-progress-label">{streakCount > 0 ? 'day study streak' : 'of today’s steps done'}</div>
+                <div className="hero-progress-rule" aria-hidden="true" />
+                <div className="hero-progress-note">{streakCount > 0 ? 'Consistency is your advantage.' : `${todaysPlan.filter((task) => task.done).length} / ${todaysPlan.length} focused steps`}</div>
+              </div>
+            </section>
 
             {/* Personal exam dates, focused subjects, diagnostic and adaptive study roadmap */}
-            <section className="surface-card-elevated p-5 space-y-4" aria-labelledby="exam-plan-title">
+            <section className="home-plan surface-card-elevated p-5 sm:p-6 space-y-4" aria-labelledby="exam-plan-title">
               <div className="flex items-start justify-between gap-3">
                 <div>
-                  <div className="text-[11px] uppercase tracking-[0.12em] text-[#FF6B00] font-bold">Your preparation, personalized</div>
-                  <h2 id="exam-plan-title" className="type-h2 mt-1">UPSC exam plan</h2>
-                  <p className="type-caption mt-1">Choose your dates and syllabus focus. Your baseline shapes the roadmap.</p>
+                  <div className="text-[11px] uppercase tracking-[0.12em] text-[#94673C] font-bold">Your preparation, personalized</div>
+                  <h2 id="exam-plan-title" className="type-h2 mt-1">{examCatalog?.examName || 'Exam plan'}</h2>
+                  <p className="type-caption mt-1">Choose learner-set target dates and subjects from the live exam catalog. Your diagnostic shapes the roadmap.</p>
                 </div>
                 <button
                   onClick={() => setIsEditingExamPlan((editing) => !editing)}
-                  className="shrink-0 text-[12px] font-semibold text-[#FF6B00] px-3 py-2 rounded-[10px] border border-[#FF6B00]/25 hover:bg-[#FF6B00]/5"
+                  className="shrink-0 text-[12px] font-semibold text-[#94673C] px-3 py-2 rounded-[10px] border border-[#94673C]/25 hover:bg-[#94673C]/5"
                 >
                   {isEditingExamPlan ? 'Done' : 'Edit plan'}
                 </button>
@@ -1800,92 +1993,86 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
 
               <div className="grid grid-cols-3 gap-2">
                 {examMilestones.map((milestone) => (
-                  <div key={milestone.id} className={`rounded-[12px] border p-3 min-w-0 ${nextMilestone?.id === milestone.id ? 'border-[#FF6B00]/50 bg-[#FF6B00]/5' : 'border-[#E5E7EB] dark:border-[#283548] bg-[#F9FAFB] dark:bg-[#0F1724]'}`}>
-                    <div className="text-[11px] font-semibold text-[#6B7280] dark:text-[#9CA3AF] truncate">{milestone.icon} {milestone.label}</div>
+                  <div key={milestone.id} className={`rounded-[12px] border p-3 min-w-0 ${nextMilestone?.id === milestone.id ? 'border-[#94673C]/50 bg-[#94673C]/5' : 'border-[#E4DDD0] dark:border-[#38534F] bg-[#F2EEE4] dark:bg-[#102724]'}`}>
+                    <div className="text-[11px] font-semibold text-[#737C72] dark:text-[#918D81] truncate">{milestone.icon} {milestone.label}</div>
                     {milestone.countdown ? (
                       <>
-                        <div className="mt-1 text-[15px] font-bold text-[#111827] dark:text-white leading-tight">
-                          {milestone.countdown.passed ? 'Date passed' : milestone.countdown.days === 0 ? 'Exam day' : `${milestone.countdown.days}d ${milestone.countdown.hours}h`}
+                        <div className="mt-1 text-[15px] font-bold text-[#1E302D] dark:text-white leading-tight">
+                          {milestone.countdown.status === 'passed'
+                            ? 'Date passed'
+                            : Number(milestone.countdown.days_remaining) === 0
+                              ? 'Exam day'
+                              : `${milestone.countdown.days_remaining} days`}
                         </div>
-                        {!milestone.countdown.passed && milestone.countdown.days > 0 && <div className="text-[10px] text-[#6B7280] dark:text-[#9CA3AF]">{milestone.countdown.minutes}m remaining</div>}
-                        <div className="text-[10px] text-[#9CA3AF] mt-0.5">{new Date(`${milestone.date}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</div>
+                        <div className="text-[10px] text-[#918D81] mt-0.5">Personal target · {milestone.countdown.target_date || milestone.date}</div>
                       </>
+                    ) : milestone.date && countdownLoading ? (
+                      <div className="mt-1 text-[13px] font-semibold text-[#918D81]">Updating…</div>
+                    ) : milestone.date && countdownError ? (
+                      <div className="mt-1 text-[11px] font-semibold text-[#EF4444]">Countdown unavailable</div>
                     ) : (
-                      <div className="mt-1 text-[13px] font-semibold text-[#9CA3AF]">Add a date</div>
+                      <div className="mt-1 text-[13px] font-semibold text-[#918D81]">Set a target date</div>
                     )}
                   </div>
                 ))}
               </div>
 
+              {countdownError && <p role="status" className="text-[11px] text-[#B91C1C]">{countdownError}</p>}
+              {studyApiError && (
+                <div role="alert" className="rounded-[10px] border border-[#EF4444]/25 bg-[#EF4444]/5 p-3 text-[12px] text-[#B91C1C]">
+                  <p>{studyApiError}</p>
+                  {diagnosticResult?.scores && (
+                    <button
+                      onClick={() => lastStudyRequestMode === 'diagnostic'
+                        ? requestStudyRoadmap(diagnosticResult.scores, 'diagnostic')
+                        : handleRefreshRoadmap()}
+                      className="mt-2 font-bold underline"
+                    >Retry study plan update</button>
+                  )}
+                </div>
+              )}
+              {planUpdateNotice && <p role="status" className="text-[11px] text-[#45664A]">{planUpdateNotice}</p>}
+
               {isEditingExamPlan && (
-                <div className="rounded-[12px] bg-[#F9FAFB] dark:bg-[#0F1724] border border-[#E5E7EB] dark:border-[#283548] p-4 space-y-4">
+                <div className="rounded-[12px] bg-[#F2EEE4] dark:bg-[#102724] border border-[#E4DDD0] dark:border-[#38534F] p-4 space-y-4">
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     {examMilestones.map((milestone) => (
-                      <label key={milestone.id} className="text-[12px] font-semibold text-[#374151] dark:text-[#D1D5DB]">
-                        {milestone.label} date
+                      <label key={milestone.id} className="text-[12px] font-semibold text-[#43544E] dark:text-[#D6D0C3]">
+                        {milestone.label} personal target date
                         <input
                           type="date"
-                          value={examPlan[milestone.id] || ''}
-                          min={`${countdownNow.getFullYear()}-${String(countdownNow.getMonth() + 1).padStart(2, '0')}-${String(countdownNow.getDate()).padStart(2, '0')}`}
-                          onChange={(event) => updateExamPlan(milestone.id, event.target.value)}
-                          className="mt-1 w-full rounded-[9px] border border-[#D1D5DB] dark:border-[#374151] bg-white dark:bg-[#1A2332] px-2 py-2 text-[13px] text-[#111827] dark:text-white"
+                          value={examPlan[`${milestone.id}Date`] || ''}
+                          min={`${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}-${String(new Date().getDate()).padStart(2, '0')}`}
+                          onChange={(event) => updateExamPlan(`${milestone.id}Date`, event.target.value)}
+                          className="mt-1 w-full rounded-[9px] border border-[#D6D0C3] dark:border-[#43544E] bg-white dark:bg-[#183A37] px-2 py-2 text-[13px] text-[#1E302D] dark:text-white"
                         />
                       </label>
                     ))}
                   </div>
-                  <label className="block text-[12px] font-semibold text-[#374151] dark:text-[#D1D5DB]">
-                    Study hours available per day: <span className="text-[#FF6B00]">{examPlan.hoursPerDay || 4}h</span>
+                  <label className="block text-[12px] font-semibold text-[#43544E] dark:text-[#D6D0C3]">
+                    Study hours available per day: <span className="text-[#94673C]">{examPlan.hoursPerDay || 4}h</span>
                     <input
                       type="range"
-                      min="1"
-                      max="12"
+                      min="0.5"
+                      max="15"
+                      step="0.5"
                       value={examPlan.hoursPerDay || 4}
                       onChange={(event) => updateExamPlan('hoursPerDay', Number(event.target.value))}
-                      className="mt-2 w-full accent-[#FF6B00]"
+                      className="mt-2 w-full accent-[#94673C]"
                     />
                   </label>
-                  <label className="block text-[12px] font-semibold text-[#374151] dark:text-[#D1D5DB]">
-                    Mains optional subject <span className="font-normal text-[#9CA3AF]">(choose one; optional until decided)</span>
-                    <select
-                      value={examPlan.optionalSubject || ''}
-                      onChange={(event) => {
-                        const value = event.target.value;
-                        setExamPlan((previous) => ({
-                          ...previous,
-                          optionalSubject: value,
-                          subjects: value
-                            ? [...new Set([...(previous.subjects || []), 'optional'])]
-                            : (previous.subjects || []).filter((id) => id !== 'optional'),
-                        }));
-                      }}
-                      className="mt-1 w-full rounded-[9px] border border-[#D1D5DB] dark:border-[#374151] bg-white dark:bg-[#1A2332] px-2 py-2 text-[13px] text-[#111827] dark:text-white"
-                    >
-                      <option value="">Not chosen yet</option>
-                      {OPTIONAL_SUBJECTS.map((subject) => <option key={subject} value={subject}>{subject}</option>)}
-                      <option value="__other__">Other (write in)</option>
-                    </select>
-                    {examPlan.optionalSubject === '__other__' && (
-                      <input
-                        type="text"
-                        value={examPlan.customOptionalSubject || ''}
-                        onChange={(event) => updateExamPlan('customOptionalSubject', event.target.value)}
-                        placeholder="Enter optional subject"
-                        className="mt-2 w-full rounded-[9px] border border-[#D1D5DB] dark:border-[#374151] bg-white dark:bg-[#1A2332] px-2 py-2 text-[13px] text-[#111827] dark:text-white"
-                      />
-                    )}
-                  </label>
                   <div>
-                    <div className="text-[12px] font-semibold text-[#374151] dark:text-[#D1D5DB] mb-2">When are you usually available to study?</div>
+                    <div className="text-[12px] font-semibold text-[#43544E] dark:text-[#D6D0C3] mb-2">When are you usually available to study?</div>
                     <div className="grid grid-cols-3 gap-2">
                       {STUDY_WINDOWS.map((window) => {
                         const available = (examPlan.studyWindows || []).includes(window.id);
                         return (
-                          <label key={window.id} className="flex items-center gap-1.5 rounded-[9px] border border-[#E5E7EB] dark:border-[#283548] bg-white dark:bg-[#1A2332] px-2 py-2 text-[11px] text-[#374151] dark:text-[#D1D5DB] cursor-pointer">
+                          <label key={window.id} className="flex items-center gap-1.5 rounded-[9px] border border-[#E4DDD0] dark:border-[#38534F] bg-white dark:bg-[#183A37] px-2 py-2 text-[11px] text-[#43544E] dark:text-[#D6D0C3] cursor-pointer">
                             <input
                               type="checkbox"
                               checked={available}
                               onChange={() => updateExamPlan('studyWindows', available ? examPlan.studyWindows.filter((id) => id !== window.id) : [...(examPlan.studyWindows || []), window.id])}
-                              className="accent-[#FF6B00]"
+                              className="accent-[#94673C]"
                             />
                             <span>{window.icon} {window.label}</span>
                           </label>
@@ -1894,119 +2081,180 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
                     </div>
                   </div>
                   <div>
-                    <div className="text-[12px] font-semibold text-[#374151] dark:text-[#D1D5DB] mb-2">Subjects you want to take on</div>
-                    <div className="grid grid-cols-2 gap-2">
-                      {EXAM_SUBJECTS.map((subject) => {
-                        const selected = (examPlan.subjects || []).includes(subject.id);
-                        return (
-                          <label key={subject.id} className="flex items-center gap-2 rounded-[9px] border border-[#E5E7EB] dark:border-[#283548] bg-white dark:bg-[#1A2332] px-2.5 py-2 text-[12px] text-[#374151] dark:text-[#D1D5DB] cursor-pointer">
-                            <input
-                              type="checkbox"
-                              checked={selected}
-                              onChange={() => updateExamPlan('subjects', selected ? examPlan.subjects.filter((id) => id !== subject.id) : [...(examPlan.subjects || []), subject.id])}
-                              className="accent-[#FF6B00]"
-                            />
-                            <span>{subject.icon} {subject.label}</span>
-                          </label>
-                        );
-                      })}
-                    </div>
-                    {selectedExamSubjects.length === 0 && <p className="text-[11px] text-[#EF4444] mt-2">Choose at least one subject to build a diagnostic and roadmap.</p>}
+                    <div className="text-[12px] font-semibold text-[#43544E] dark:text-[#D6D0C3] mb-2">Subjects you want to take on</div>
+                    {catalogLoading ? (
+                      <p className="text-[12px] text-[#737C72] dark:text-[#918D81]">Loading the live exam catalog…</p>
+                    ) : catalogError ? (
+                      <div className="rounded-[9px] border border-[#EF4444]/20 bg-[#EF4444]/5 p-3 text-[12px] text-[#B91C1C]">
+                        <p>{catalogError}</p>
+                        <button onClick={loadExamCatalog} className="mt-2 font-bold underline">Retry catalog</button>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          {catalogSubjects.map((subject) => {
+                            const selected = (examPlan.subjects || []).includes(subject.name);
+                            const selectionLimitReached = !selected && (examPlan.subjects || []).length >= 20;
+                            return (
+                              <label key={subject.name} className={`flex items-start gap-2 rounded-[9px] border border-[#E4DDD0] dark:border-[#38534F] bg-white dark:bg-[#183A37] px-2.5 py-2 text-[12px] text-[#43544E] dark:text-[#D6D0C3] ${selectionLimitReached ? 'opacity-50' : 'cursor-pointer'}`}>
+                                <input
+                                  type="checkbox"
+                                  checked={selected}
+                                  disabled={selectionLimitReached}
+                                  onChange={() => updateExamPlan('subjects', selected ? examPlan.subjects.filter((name) => name !== subject.name) : [...(examPlan.subjects || []), subject.name])}
+                                  className="mt-0.5 accent-[#94673C]"
+                                />
+                                <span className="min-w-0">
+                                  <span className="block font-medium">{subject.name}</span>
+                                  {(subject.stage || subject.category) && <span className="block text-[10px] text-[#918D81]">{subject.stage || subject.category}</span>}
+                                </span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                        {(examPlan.subjects || []).length >= 20 && <p className="text-[11px] text-[#918D81] mt-2">Baseline selection is limited to 20 subjects so each selected subject receives a score.</p>}
+                        {selectedExamSubjects.length === 0 && <p className="text-[11px] text-[#EF4444] mt-2">Choose at least one subject to build a diagnostic and roadmap.</p>}
+                      </>
+                    )}
                   </div>
-                  <p className="text-[11px] text-[#6B7280] dark:text-[#9CA3AF]">Dates are optional and editable; only enter official dates once confirmed.</p>
+                  <p className="text-[11px] text-[#737C72] dark:text-[#918D81]">Dates are learner-set targets, not official UPSC dates unless you have verified them against a notification.</p>
                 </div>
               )}
 
-              <div className="rounded-[12px] border border-[#FF6B00]/20 bg-gradient-to-r from-[#FF6B00]/10 to-[#10B981]/5 p-4">
+              <div className="rounded-[12px] border border-[#94673C]/20 bg-gradient-to-r from-[#94673C]/10 to-[#5B795F]/5 p-4">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div className="min-w-0">
-                    <div className="text-[14px] font-bold text-[#111827] dark:text-white">{diagnosticResult ? 'Baseline complete — your plan is adapting' : 'Step 1 · Take your diagnostic'}</div>
-                    <p className="text-[12px] leading-relaxed text-[#6B7280] dark:text-[#9CA3AF] mt-1">
-                      {diagnosticResult
-                        ? `You scored ${diagnosticResult.correct}/${diagnosticResult.total}. Weak areas move to the top; new practice scores keep reshaping your focus.`
-                        : `${diagnosticQuestions.length} question${diagnosticQuestions.length === 1 ? '' : 's'} across your selected subjects. No account needed; results stay on this device.`}
+                    <div className="text-[14px] font-bold text-[#1E302D] dark:text-white">{hasCompleteBaseline ? 'Baseline complete — plan is ready' : 'Step 1 · Take your diagnostic'}</div>
+                    <p className="text-[12px] leading-relaxed text-[#737C72] dark:text-[#918D81] mt-1">
+                      {hasCompleteBaseline
+                        ? `You scored ${diagnosticResult.correct}/100. Weak areas are ranked first. New practice check-ins can propose a revised plan.`
+                        : diagnosticResult
+                          ? 'Your subject selection changed; take a refreshed baseline for all currently selected catalog subjects.'
+                          : `${diagnosticQuestions.length} items across your selected catalog subjects. MCQs use UPSC-style negative marking; unsupported subjects use an explicitly labeled self-rating.`}
                     </p>
                   </div>
                   <button
                     onClick={startDiagnostic}
-                    disabled={diagnosticQuestions.length === 0}
-                    className="shrink-0 bg-[#FF6B00] hover:bg-[#E66000] disabled:opacity-45 disabled:cursor-not-allowed text-white font-semibold px-4 py-2.5 rounded-[10px] text-[13px] transition"
+                    disabled={catalogLoading || Boolean(catalogError) || diagnosticQuestions.length === 0 || diagnosticSubmitting}
+                    className="shrink-0 bg-[#94673C] hover:bg-[#79512E] disabled:opacity-45 disabled:cursor-not-allowed text-white font-semibold px-4 py-2.5 rounded-[10px] text-[13px] transition"
                   >
-                    {diagnosticResult ? 'Retake test' : 'Start diagnostic →'}
+                    {hasCompleteBaseline ? 'Retake test' : 'Start diagnostic →'}
                   </button>
                 </div>
               </div>
 
               <div>
                 <div className="flex items-center justify-between gap-2 mb-2">
-                  <div className="text-[13px] font-bold text-[#111827] dark:text-white">{diagnosticResult ? 'Adaptive roadmap · weakest first' : 'Your roadmap preview'}</div>
-                  <div className="text-[10px] text-[#6B7280] dark:text-[#9CA3AF]">{examPlan.hoursPerDay || 4}h/day · {selectedExamSubjects.length} subjects</div>
+                  <div className="text-[13px] font-bold text-[#1E302D] dark:text-white">{hasCompleteBaseline ? 'Adaptive roadmap · weakest first' : 'Your roadmap preview'}</div>
+                  <div className="text-[10px] text-[#737C72] dark:text-[#918D81]">{examPlan.hoursPerDay || 4}h/day · {selectedExamSubjects.length} subjects</div>
                 </div>
-                {!diagnosticResult && <p className="text-[11px] text-[#6B7280] dark:text-[#9CA3AF] mb-2">Complete the baseline to replace this starter sequence with a performance-ranked plan.</p>}
+                {!hasCompleteBaseline && <p className="text-[11px] text-[#737C72] dark:text-[#918D81] mb-2">Complete a baseline for every currently selected subject to rank this plan.</p>}
                 <div className="space-y-2">
                   {roadmapSubjects.map((subject, index) => {
                     const accuracy = getSubjectAccuracy(subject.id);
+                    const subjectUnits = SUBJECT_UNITS[subject.bankId] || [];
                     const focus = accuracy === null ? 'Baseline pending' : accuracy < 50 ? 'Rebuild core concepts' : accuracy < 75 ? 'Practice & review errors' : 'Advance to timed PYQs';
                     return (
-                      <div key={subject.id} className="flex items-center gap-3 rounded-[10px] bg-[#F9FAFB] dark:bg-[#0F1724] px-3 py-2.5">
-                        <div className={`w-7 h-7 rounded-full flex items-center justify-center text-[12px] font-bold ${index === 0 ? 'bg-[#FF6B00]/15 text-[#FF6B00]' : 'bg-[#E5E7EB] dark:bg-[#283548] text-[#6B7280] dark:text-[#9CA3AF]'}`}>{index + 1}</div>
+                      <div key={subject.id} className="flex items-center gap-3 rounded-[10px] bg-[#F2EEE4] dark:bg-[#102724] px-3 py-2.5">
+                        <div className={`w-7 h-7 rounded-full flex items-center justify-center text-[12px] font-bold ${index === 0 ? 'bg-[#94673C]/15 text-[#94673C]' : 'bg-[#E4DDD0] dark:bg-[#38534F] text-[#737C72] dark:text-[#918D81]'}`}>{index + 1}</div>
                         <div className="min-w-0 flex-1">
-                          <div className="text-[12px] font-semibold text-[#111827] dark:text-white">{subject.icon} {subject.label}</div>
-                          <div className="text-[10px] text-[#6B7280] dark:text-[#9CA3AF]">{focus}</div>
-                          <div className="text-[10px] leading-relaxed text-[#9CA3AF] mt-0.5">{(SUBJECT_UNITS[subject.id] || []).join(' · ')}</div>
-                          <div className="text-[9px] leading-relaxed text-[#9CA3AF] mt-1">Daily cycle: {(Number(examPlan.hoursPerDay || 4) / Math.max(1, selectedExamSubjects.length)).toFixed(1)}h average · concepts · active recall · timed questions · error review</div>
+                          <div className="text-[12px] font-semibold text-[#1E302D] dark:text-white">{subject.icon} {subject.label}</div>
+                          <div className="text-[10px] text-[#737C72] dark:text-[#918D81]">{focus}</div>
+                          <div className="text-[10px] leading-relaxed text-[#918D81] mt-0.5">{subjectUnits.length ? subjectUnits.join(' · ') : 'Use the live catalog and official syllabus to guide this subject.'}</div>
+                          <div className="text-[9px] leading-relaxed text-[#918D81] mt-1">Daily cycle: {(Number(examPlan.hoursPerDay || 4) / Math.max(1, selectedExamSubjects.length)).toFixed(1)}h average · concepts · active recall · timed questions · error review</div>
                           <button
-                            onClick={() => startQuizWithTopics(`Generate 10 UPSC Civil Services exam-style questions for ${subject.label}, covering: ${(SUBJECT_UNITS[subject.id] || []).join(', ')}. Include four options, correct answer and a brief explanation.`, `Adaptive ${subject.label} Practice`)}
-                            className="mt-1 text-[10px] font-bold text-[#FF6B00] hover:underline"
+                            onClick={() => startQuizWithTopics(`Generate 10 UPSC Civil Services exam-style questions for ${subject.label}, covering: ${subjectUnits.join(', ') || 'the current official syllabus and previous exam themes'}. Include four options, correct answer and a brief explanation.`, `Adaptive ${subject.label} Practice`)}
+                            className="mt-1 text-[10px] font-bold text-[#94673C] hover:underline"
                           >Practice this subject →</button>
                         </div>
-                        <div className="text-right text-[11px] font-bold text-[#FF6B00]">{accuracy === null ? '—' : `${accuracy}%`}</div>
+                        <div className="text-right text-[11px] font-bold text-[#94673C]">{accuracy === null ? '—' : `${accuracy}%`}</div>
                       </div>
                     );
                   })}
-                  {selectedExamSubjects.length === 0 && <div className="text-[12px] text-[#9CA3AF]">Edit your plan to choose subjects and generate a roadmap.</div>}
+                  {selectedExamSubjects.length === 0 && <div className="text-[12px] text-[#918D81]">Edit your plan to choose subjects and generate a roadmap.</div>}
                 </div>
                 <div className="mt-4">
-                  <div className="text-[12px] font-bold text-[#111827] dark:text-white mb-2">Your daily study blocks</div>
+                  <div className="text-[12px] font-bold text-[#1E302D] dark:text-white mb-2">Your daily study blocks</div>
                   {selectedStudyWindows.length > 0 ? (
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                       {selectedStudyWindows.map((window, index) => {
                         const subject = roadmapSubjects[index % Math.max(1, roadmapSubjects.length)];
                         return (
-                          <div key={window.id} className="rounded-[10px] border border-[#E5E7EB] dark:border-[#283548] p-3 bg-white dark:bg-[#1A2332]">
+                          <div key={window.id} className="rounded-[10px] border border-[#E4DDD0] dark:border-[#38534F] p-3 bg-white dark:bg-[#183A37]">
                             <div className="flex items-center justify-between gap-1">
-                              <span className="text-[11px] font-bold text-[#111827] dark:text-white">{window.icon} {window.label}</span>
-                              <span className="text-[10px] font-bold text-[#FF6B00]">{(Number(examPlan.hoursPerDay || 4) / selectedStudyWindows.length).toFixed(1)}h</span>
+                              <span className="text-[11px] font-bold text-[#1E302D] dark:text-white">{window.icon} {window.label}</span>
+                              <span className="text-[10px] font-bold text-[#94673C]">{(Number(examPlan.hoursPerDay || 4) / selectedStudyWindows.length).toFixed(1)}h</span>
                             </div>
-                            <div className="mt-1 text-[10px] leading-relaxed text-[#6B7280] dark:text-[#9CA3AF]">{window.focus}</div>
-                            {subject && <div className="mt-1 text-[9px] font-semibold text-[#FF6B00]">Focus: {subject.label}</div>}
+                            <div className="mt-1 text-[10px] leading-relaxed text-[#737C72] dark:text-[#918D81]">{window.focus}</div>
+                            {subject && <div className="mt-1 text-[9px] font-semibold text-[#94673C]">Focus: {subject.label}</div>}
                           </div>
                         );
                       })}
                     </div>
                   ) : (
-                    <p className="text-[11px] text-[#6B7280] dark:text-[#9CA3AF]">Edit your plan to select your available study windows.</p>
+                    <p className="text-[11px] text-[#737C72] dark:text-[#918D81]">Edit your plan to select your available study windows.</p>
                   )}
                 </div>
-                <div className="mt-3 text-[10px] leading-relaxed text-[#9CA3AF]">Next cycle: {weakestSubject ? `${weakestSubject.label} foundation → active recall → timed practice → error-log review` : 'Select subjects to see the learning cycle.'} Adjust your daily blocks to your real available hours.</div>
-                {(isRoadmapLoading || aiRoadmap) && (
-                  <div className="mt-4 rounded-[11px] border border-[#10B981]/25 bg-[#10B981]/5 p-3.5">
-                    <div className="flex items-center gap-2 text-[12px] font-bold text-[#047857] dark:text-[#34D399]">
-                      <span>🤖</span><span>AI weekly roadmap</span>
-                      {isRoadmapLoading && <span className="w-3 h-3 rounded-full border-2 border-[#10B981] border-t-transparent animate-spin" aria-label="Generating roadmap" />}
-                    </div>
-                    {isRoadmapLoading ? (
-                      <p className="mt-2 text-[11px] text-[#6B7280] dark:text-[#9CA3AF]">Turning your diagnostic and study time into a practical 7-day plan…</p>
-                    ) : (
-                      <div className="mt-2"><FormattedAIMessage text={aiRoadmap} /></div>
-                    )}
+                <div className="mt-3 text-[10px] leading-relaxed text-[#918D81]">Next cycle: {weakestSubject ? `${weakestSubject.label} foundation → active recall → timed practice → error-log review` : 'Select subjects to see the learning cycle.'} Adjust your daily blocks to your real available hours.</div>
+                {hasPendingCheckIn && !pendingRoadmapResponse && (
+                  <div className="mt-4 rounded-[11px] border border-[#94673C]/25 bg-[#94673C]/5 p-3.5">
+                    <div className="text-[12px] font-bold text-[#1E302D] dark:text-white">New practice scores are ready for a weekly check-in</div>
+                    <p className="mt-1 text-[11px] text-[#737C72] dark:text-[#918D81]">Recalculate with the study service, then review the proposal before replacing your current plan.</p>
+                    <button onClick={handleRefreshRoadmap} disabled={isRoadmapLoading} className="mt-2 rounded-[9px] bg-[#94673C] px-3 py-2 text-[11px] font-bold text-white disabled:opacity-50">
+                      {isRoadmapLoading ? 'Recalculating…' : 'Review updated roadmap →'}
+                    </button>
                   </div>
+                )}
+
+                {pendingRoadmapResponse && (
+                  <div className="mt-4 rounded-[11px] border border-[#94673C]/30 bg-[#94673C]/5 p-3.5">
+                    <div className="text-[12px] font-bold text-[#1E302D] dark:text-white">Review proposed roadmap update</div>
+                    <p className="mt-1 text-[11px] text-[#737C72] dark:text-[#918D81]">The check-in returned a new priority order: {(pendingRoadmapResponse.roadmap?.week_one || []).map((item) => item.subject).filter(Boolean).join(' → ') || 'a refreshed weekly plan'}.</p>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      <button onClick={applyPendingRoadmap} className="rounded-[9px] bg-[#5B795F] px-3 py-2 text-[11px] font-bold text-white">Apply updated plan</button>
+                      <button onClick={() => { setPendingRoadmapResponse(null); setPendingRoadmapScores(null); setPlanUpdateNotice('Kept your current roadmap.'); }} className="rounded-[9px] border border-[#D6D0C3] dark:border-[#43544E] px-3 py-2 text-[11px] font-semibold text-[#43544E] dark:text-[#D6D0C3]">Keep current plan</button>
+                    </div>
+                  </div>
+                )}
+
+                {isRoadmapLoading && (
+                  <div role="status" className="mt-4 rounded-[11px] border border-[#5B795F]/25 bg-[#5B795F]/5 p-3.5 text-[12px] text-[#45664A] dark:text-[#A1C39C]">
+                    {diagnosticSubmitting ? 'Submitting your scored baseline…' : 'Requesting a fresh roadmap from your latest check-in…'}
+                  </div>
+                )}
+
+                {roadmapResponse?.roadmap && (
+                  <section className="mt-4 rounded-[11px] border border-[#5B795F]/25 bg-[#5B795F]/5 p-3.5" aria-labelledby="server-roadmap-title">
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 id="server-roadmap-title" className="text-[13px] font-bold text-[#45664A] dark:text-[#A1C39C]">Your weekly roadmap</h3>
+                      <span className="text-[10px] text-[#737C72] dark:text-[#918D81]">{roadmapResponse.roadmap.basis || 'Diagnostic performance'}</span>
+                    </div>
+                    <div className="mt-3 space-y-2">
+                      {(roadmapResponse.roadmap.week_one || []).map((item, index) => (
+                        <article key={`${item.subject}-${index}`} className="rounded-[10px] bg-white dark:bg-[#183A37] p-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <h4 className="text-[12px] font-bold text-[#1E302D] dark:text-white">{index + 1}. {item.subject}</h4>
+                            <span className="text-[10px] font-bold text-[#94673C]">Score {item.score}/100 · {item.weekly_hours}h this week</span>
+                          </div>
+                          {Array.isArray(item.focus) && <div className="mt-2 flex flex-wrap gap-1.5">{item.focus.map((unit) => <span key={unit} className="rounded-full bg-[#F2EEE4] dark:bg-[#102724] px-2 py-1 text-[10px] text-[#52625B] dark:text-[#D6D0C3]">{unit}</span>)}</div>}
+                          <p className="mt-2 text-[11px] leading-relaxed text-[#52625B] dark:text-[#D6D0C3]">{item.next_step}</p>
+                          <button onClick={() => startQuizWithTopics(`Create a short UPSC practice check for ${item.subject}, focused on ${Array.isArray(item.focus) ? item.focus.join(', ') : item.focus || 'the current roadmap'}.`, `Adaptive ${item.subject} Practice`)} className="mt-2 text-[10px] font-bold text-[#94673C] hover:underline">Practice this focus →</button>
+                        </article>
+                      ))}
+                    </div>
+                    {Array.isArray(roadmapResponse.roadmap.weekly_loop) && (
+                      <div className="mt-3">
+                        <h4 className="text-[11px] font-bold text-[#1E302D] dark:text-white">Weekly loop</h4>
+                        <ol className="mt-1 list-decimal pl-4 text-[10px] leading-relaxed text-[#737C72] dark:text-[#918D81]">{roadmapResponse.roadmap.weekly_loop.map((step) => <li key={step}>{step}</li>)}</ol>
+                      </div>
+                    )}
+                  </section>
                 )}
               </div>
             </section>
 
             {/* Today's Plan Card */}
-            <div className="surface-card-elevated p-5 space-y-4">
+            <div className="home-today surface-card-elevated p-5 space-y-4">
               <div className="flex items-center justify-between">
                 <h2 className="type-h2 flex items-center gap-2">
                   <span>📅</span>
@@ -2026,13 +2274,13 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
                         prev.map((p) => (p.id === item.id ? { ...p, done: !p.done } : p))
                       )
                     }
-                    className="w-full flex items-center gap-3 text-left p-2.5 rounded-[12px] hover:bg-[#F9FAFB] dark:hover:bg-[#243044] transition"
+                    className="w-full flex items-center gap-3 text-left p-2.5 rounded-[12px] hover:bg-[#F2EEE4] dark:hover:bg-[#224641] transition"
                   >
                     <span
                       className={`w-5 h-5 rounded-full border flex items-center justify-center text-[11px] font-bold shrink-0 ${
                         item.done
-                          ? 'bg-[#10B981] border-[#10B981] text-white'
-                          : 'border-[#9CA3AF] text-transparent'
+                          ? 'bg-[#5B795F] border-[#5B795F] text-white'
+                          : 'border-[#918D81] text-transparent'
                       }`}
                     >
                       ✓
@@ -2040,8 +2288,8 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
                     <span
                       className={`text-[15px] ${
                         item.done
-                          ? 'line-through text-[#9CA3AF]'
-                          : 'text-[#111827] dark:text-[#F9FAFB]'
+                          ? 'line-through text-[#918D81]'
+                          : 'text-[#1E302D] dark:text-[#F2EEE4]'
                       }`}
                     >
                       {item.label}
@@ -2050,41 +2298,25 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
                 ))}
               </div>
 
-              <button
-                onClick={() => {
-                  const nextTask = todaysPlan.find((t) => !t.done) || todaysPlan[0];
-                  if (nextTask.action === 'practice') {
-                    handleTabChange('practice');
-                  } else {
-                    const subj = SUBJECTS_DATA.find((s) => s.id === 'polity');
-                    const chap = subj.chapters.find((c) => c.id === nextTask.chapterId);
-                    handleTabChange('learn');
-                    setSelectedSubjectId('polity');
-                    if (chap) openLesson(chap);
-                  }
-                }}
-                className="w-full bg-[#FF6B00] hover:bg-[#E66000] text-white font-semibold py-3 rounded-[12px] text-[15px] transition shadow-sm"
-              >
-                Start Today's Plan →
-              </button>
+              <p className="text-[11px] leading-relaxed text-[#737C72] dark:text-[#918D81]">Your next step is ready above. Mark each task as you complete it to keep your plan in sync.</p>
             </div>
 
             {/* Quick Stats Strip (Actionable Empty States Instead of Zeros) */}
-            <div className="grid grid-cols-3 gap-3">
+            <div className="home-stats grid grid-cols-3 gap-3">
               <button
                 onClick={() => handleTabChange('learn')}
-                className="surface-card p-3.5 text-center hover:border-[#FF6B00] transition"
+                className="surface-card p-3.5 text-center hover:border-[#94673C] transition"
               >
-                <div className="text-[18px] font-bold text-[#111827] dark:text-white">
+                <div className="text-[18px] font-bold text-[#1E302D] dark:text-white">
                   🏆 {polityMasteredCount}
                 </div>
                 <div className="type-caption mt-0.5">Topics Known</div>
               </button>
               <button
                 onClick={() => handleTabChange('practice')}
-                className="surface-card p-3.5 text-center hover:border-[#FF6B00] transition"
+                className="surface-card p-3.5 text-center hover:border-[#94673C] transition"
               >
-                <div className="text-[18px] font-bold text-[#10B981]">
+                <div className="text-[18px] font-bold text-[#5B795F]">
                   {displayedAccuracy !== null ? `📈 ${displayedAccuracy}%` : '🎯 Start'}
                 </div>
                 <div className="type-caption mt-0.5">
@@ -2092,7 +2324,7 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
                 </div>
               </button>
               <div className="surface-card p-3.5 text-center">
-                <div className="text-[18px] font-bold text-[#FF6B00]">
+                <div className="text-[18px] font-bold text-[#94673C]">
                   {streakCount > 0 ? `🔥 ${streakCount}d` : '💪 Day 1'}
                 </div>
                 <div className="type-caption mt-0.5">
@@ -2102,23 +2334,23 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
             </div>
 
             {/* Motivational Nudge */}
-            <div className="surface-card p-4 bg-[#F9FAFB] dark:bg-[#1A2332] flex items-start gap-3">
+            <div className="home-nudge surface-card p-4 bg-[#F2EEE4] dark:bg-[#183A37] flex items-start gap-3">
               <span className="text-xl shrink-0">💡</span>
-              <p className="type-body text-[#111827] dark:text-[#F9FAFB] font-medium">
+              <p className="type-body text-[#1E302D] dark:text-[#F2EEE4] font-medium">
                 {isHinglish
                   ? hasQuizHistory
-                    ? '"Pichle hafte se 15% improvement hua hai. Aise hi chalte raho!"'
-                    : '"Har topper ne zero se shuru kiya tha. Aaj ek topic padh kar apna streak start karo!"'
+                    ? `"Aapne ${examResults.length} quizzes complete kiye. Roz thoda sa focused practice aapko aage badhata hai."`
+                    : '"Har achhi taiyari ek chhote kadam se shuru hoti hai. Aaj ek topic par focus karein."'
                   : hasQuizHistory
-                  ? '"Consistent daily revision builds UPSC Prelims confidence. Keep going!"'
-                  : '"Every UPSC topper started from zero. Complete one topic today to build momentum!"'}
+                  ? `You’ve completed ${examResults.length} quizzes. Keep your practice steady; each session gives you another chance to grow.`
+                  : 'Every strong preparation starts with one focused step. Choose a topic, begin, and build your rhythm.'}
               </p>
             </div>
 
             {/* Continue Learning Section */}
-            <div className="space-y-2.5">
+            <div className="home-continue space-y-2.5">
               <h3 className="type-h3">
-                {isHinglish ? 'Jahan chhoda tha, wahan se shuru karo' : 'Pick up where you left off'}
+                {isHinglish ? 'Aaj ka recommended topic' : 'A thoughtful next lesson'}
               </h3>
               <button
                 onClick={() => {
@@ -2128,53 +2360,53 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
                   setSelectedSubjectId('polity');
                   if (dpsp) openLesson(dpsp);
                 }}
-                className="w-full surface-card-elevated p-4 text-left hover:border-[#FF6B00] transition space-y-2.5"
+                className="w-full surface-card-elevated p-4 text-left hover:border-[#94673C] transition space-y-2.5"
               >
                 <div className="flex items-center justify-between">
                   <div>
                     <div className="type-caption">Indian Polity • Part IV</div>
-                    <div className="text-[16px] font-semibold text-[#111827] dark:text-white mt-0.5">
-                      Directive Principles — 60% complete →
+                    <div className="text-[16px] font-semibold text-[#1E302D] dark:text-white mt-0.5">
+                      Directive Principles of State Policy
                     </div>
                   </div>
                   <span className="text-xl">📘</span>
                 </div>
-                <div className="w-full h-2 bg-[#E5E7EB] dark:bg-[#283548] rounded-full overflow-hidden">
-                  <div className="h-full bg-[#FF6B00] rounded-full" style={{ width: '60%' }} />
+                <div className="flex items-center gap-2 text-[11px] font-semibold text-[#94673C]">
+                  <span>Open this lesson</span><span aria-hidden="true">→</span>
                 </div>
               </button>
             </div>
 
             {/* Daily Reminder Opt-in + Refer a Friend */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+            <div className="home-community grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
               <button
                 onClick={handleEnableReminders}
-                className="surface-card p-4 text-left hover:border-[#FF6B00] transition flex items-center justify-between gap-2"
+                className="surface-card p-4 text-left hover:border-[#94673C] transition flex items-center justify-between gap-2"
               >
                 <div>
-                  <div className="text-[14px] font-semibold text-[#111827] dark:text-white">
+                  <div className="text-[14px] font-semibold text-[#1E302D] dark:text-white">
                     {reminderEnabled ? '🔔 Reminder Active (8 PM)' : '🔔 Daily Study Reminder'}
                   </div>
                   <div className="type-caption mt-0.5">
                     {reminderEnabled ? 'Notification while app is open' : '8 PM while PolicyPath is open'}
                   </div>
                 </div>
-                <span className="text-[12px] font-bold text-[#FF6B00]">
+                <span className="text-[12px] font-bold text-[#94673C]">
                   {reminderEnabled ? '✓' : 'Enable →'}
                 </span>
               </button>
 
               <button
                 onClick={handleShareApp}
-                className="surface-card p-4 text-left hover:border-[#10B981] transition flex items-center justify-between gap-2"
+                className="surface-card p-4 text-left hover:border-[#5B795F] transition flex items-center justify-between gap-2"
               >
                 <div>
-                  <div className="text-[14px] font-semibold text-[#111827] dark:text-white">
+                  <div className="text-[14px] font-semibold text-[#1E302D] dark:text-white">
                     📤 Refer a friend
                   </div>
                   <div className="type-caption mt-0.5">Study UPSC together — free</div>
                 </div>
-                <span className="text-[12px] font-bold text-[#10B981]">Invite →</span>
+                <span className="text-[12px] font-bold text-[#5B795F]">Invite →</span>
               </button>
             </div>
             <div className="h-10" />
@@ -2197,7 +2429,7 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
                   </p>
                 </div>
 
-                <div className="space-y-3">
+                <div className="learn-subject-grid space-y-3">
                   {SUBJECTS_DATA.map((subj) => {
                     const masteredNum =
                       subj.id === 'polity' ? Math.min(polityMasteredCount, subj.totalTopics) : 0;
@@ -2210,19 +2442,19 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
                       <button
                         key={subj.id}
                         onClick={() => setSelectedSubjectId(subj.id)}
-                        className="w-full surface-card p-4 text-left hover:border-[#FF6B00] transition space-y-2.5"
+                        className="w-full surface-card p-4 text-left hover:border-[#94673C] transition space-y-2.5"
                       >
                         <div className="flex items-center justify-between">
                           <div className="flex items-center gap-3">
                             <span className="text-2xl">{subj.icon}</span>
                             <div>
-                              <h3 className="type-h3 font-semibold text-[#111827] dark:text-white">
+                              <h3 className="type-h3 font-semibold text-[#1E302D] dark:text-white">
                                 {subj.name}
                               </h3>
                               <p className="type-caption">{subj.subtitle}</p>
                             </div>
                           </div>
-                          <span className="text-xs font-semibold text-[#FF6B00]">
+                          <span className="text-xs font-semibold text-[#94673C]">
                             {subj.totalTopics
                               ? masteredNum > 0
                                 ? `${masteredNum}/${subj.totalTopics} topics`
@@ -2233,10 +2465,10 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
                         </div>
 
                         {subj.totalTopics && (
-                          <div className="w-full h-2 bg-[#E5E7EB] dark:bg-[#283548] rounded-full overflow-hidden">
+                          <div className="w-full h-2 bg-[#E4DDD0] dark:bg-[#38534F] rounded-full overflow-hidden">
                             {pct > 0 && (
                               <div
-                                className="h-full bg-[#10B981] rounded-full transition-all"
+                                className="h-full bg-[#5B795F] rounded-full transition-all"
                                 style={{ width: `${pct}%` }}
                               />
                             )}
@@ -2258,7 +2490,7 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
                 <>
                   <button
                     onClick={() => setSelectedSubjectId(null)}
-                    className="text-[13px] font-semibold text-[#FF6B00] hover:underline"
+                    className="text-[13px] font-semibold text-[#94673C] hover:underline"
                   >
                     ← Back to Topics You Know
                   </button>
@@ -2291,20 +2523,20 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
                         <button
                           key={ch.id}
                           onClick={() => openLesson(ch)}
-                          className="w-full surface-card p-4 text-left hover:border-[#FF6B00] transition flex items-center justify-between gap-3"
+                          className="w-full surface-card p-4 text-left hover:border-[#94673C] transition flex items-center justify-between gap-3"
                         >
                           <div className="flex items-start gap-3">
                             <span className="text-lg mt-0.5">{statusIcon}</span>
                             <div>
-                              <h3 className="type-h3 font-semibold text-[#111827] dark:text-white">
+                              <h3 className="type-h3 font-semibold text-[#1E302D] dark:text-white">
                                 {ch.title}
                               </h3>
                               <span
                                 className={`type-caption font-medium ${
                                   ch.status === 'mastered'
-                                    ? 'text-[#10B981]'
+                                    ? 'text-[#5B795F]'
                                     : ch.status === 'in_progress'
-                                    ? 'text-[#FF6B00]'
+                                    ? 'text-[#94673C]'
                                     : ''
                                 }`}
                               >
@@ -2312,7 +2544,7 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
                               </span>
                             </div>
                           </div>
-                          <span className="text-[#9CA3AF] text-sm">→</span>
+                          <span className="text-[#918D81] text-sm">→</span>
                         </button>
                       );
                     })}
@@ -2326,7 +2558,7 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
               <div className="space-y-4 animate-fade-in">
                 <button
                   onClick={() => setSelectedLesson(null)}
-                  className="text-[13px] font-semibold text-[#FF6B00] hover:underline"
+                  className="text-[13px] font-semibold text-[#94673C] hover:underline"
                 >
                   ← Back to Chapters
                 </button>
@@ -2336,8 +2568,8 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
                     <span
                       className={`inline-block text-[12px] font-medium px-2.5 py-0.5 rounded-[12px] mb-2 ${
                         selectedLesson.status === 'mastered'
-                          ? 'bg-[#10B981]/10 text-[#10B981]'
-                          : 'bg-[#FF6B00]/10 text-[#FF6B00]'
+                          ? 'bg-[#5B795F]/10 text-[#5B795F]'
+                          : 'bg-[#94673C]/10 text-[#94673C]'
                       }`}
                     >
                       {selectedLesson.status === 'mastered' ? '✅ Mastered' : '🔵 Active Lesson'}
@@ -2346,20 +2578,20 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
                   </div>
 
                   <div className="space-y-1.5">
-                    <h3 className="type-h3 font-semibold text-[#111827] dark:text-white">
+                    <h3 className="type-h3 font-semibold text-[#1E302D] dark:text-white">
                       📌 Concept Explanation
                     </h3>
                     <p className="type-body">{selectedLesson.concept}</p>
                   </div>
 
                   <div className="space-y-2">
-                    <h3 className="type-h3 font-semibold text-[#111827] dark:text-white">
+                    <h3 className="type-h3 font-semibold text-[#1E302D] dark:text-white">
                       🔑 Key Points
                     </h3>
                     <ul className="space-y-2">
                       {selectedLesson.keyPoints.map((pt, idx) => (
                         <li key={idx} className="flex items-start gap-2 type-body">
-                          <span className="text-[#FF6B00] font-bold">•</span>
+                          <span className="text-[#94673C] font-bold">•</span>
                           <span>{pt}</span>
                         </li>
                       ))}
@@ -2367,21 +2599,21 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
                   </div>
 
                   {loadingLessonAI && (
-                    <div className="bg-[#F9FAFB] dark:bg-[#0F1724] p-3.5 rounded-[12px] border border-[#E5E7EB] dark:border-[#283548] type-caption">
+                    <div className="bg-[#F2EEE4] dark:bg-[#102724] p-3.5 rounded-[12px] border border-[#E4DDD0] dark:border-[#38534F] type-caption">
                       🤖 Preparing UPSC Prelims & Mains exam notes...
                     </div>
                   )}
                   {aiLessonExtra && (
                     <div className="space-y-1.5">
-                      <div className="text-[12px] font-semibold text-[#FF6B00]">
+                      <div className="text-[12px] font-semibold text-[#94673C]">
                         🤖 Mentor Exam Notes
                       </div>
                       <FormattedAIMessage text={aiLessonExtra} />
                     </div>
                   )}
 
-                  <div className="bg-[#1A2332] text-white p-4 rounded-[12px] space-y-1">
-                    <div className="text-[12px] font-semibold text-[#FF6B00]">
+                  <div className="bg-[#183A37] text-white p-4 rounded-[12px] space-y-1">
+                    <div className="text-[12px] font-semibold text-[#94673C]">
                       📝 PYQ Connections
                     </div>
                     <p className="text-[14px] text-white/90">{selectedLesson.pyq}</p>
@@ -2393,7 +2625,7 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
                         saveTopicToMastered(selectedLesson.title, selectedLesson.concept);
                         setSelectedLesson((prev) => ({ ...prev, status: 'mastered' }));
                       }}
-                      className="w-full bg-[#10B981] hover:bg-[#0EA572] text-white font-semibold py-3 rounded-[12px] text-[14px] transition"
+                      className="w-full bg-[#5B795F] hover:bg-[#5B795F] text-white font-semibold py-3 rounded-[12px] text-[14px] transition"
                     >
                       ✅ Mark as Mastered
                     </button>
@@ -2403,7 +2635,7 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
                         setIsChatOpen(true);
                         sendChatMessage(`Explain ${topic} for UPSC Prelims and Mains with landmark cases.`);
                       }}
-                      className="w-full bg-[#FF6B00] hover:bg-[#E66000] text-white font-semibold py-3 rounded-[12px] text-[14px] transition"
+                      className="w-full bg-[#94673C] hover:bg-[#79512E] text-white font-semibold py-3 rounded-[12px] text-[14px] transition"
                     >
                       Ask a doubt about this topic 💬
                     </button>
@@ -2419,7 +2651,7 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
         {/* PRACTICE SCREEN                                                     */}
         {/* ------------------------------------------------------------------- */}
         {activeTab === 'practice' && (
-          <div className="max-w-xl mx-auto p-5 animate-fade-in">
+          <div className="practice-page max-w-xl mx-auto p-5 animate-fade-in">
             {testState === 'idle' && (
               <div className="space-y-5">
                 <div>
@@ -2442,7 +2674,7 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
                   </div>
                   <button
                     onClick={handleSmartQuiz}
-                    className="w-full bg-[#FF6B00] hover:bg-[#E66000] text-white font-semibold py-3 rounded-[12px] text-[15px] transition shadow-sm"
+                    className="w-full bg-[#94673C] hover:bg-[#79512E] text-white font-semibold py-3 rounded-[12px] text-[15px] transition shadow-sm"
                   >
                     Start Practice →
                   </button>
@@ -2455,7 +2687,7 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
                   </div>
                   <button
                     onClick={() => setTestState('topic_picker')}
-                    className="w-full bg-[#1A2332] hover:bg-[#243044] text-white font-semibold py-3 rounded-[12px] text-[15px] transition"
+                    className="w-full bg-[#183A37] hover:bg-[#224641] text-white font-semibold py-3 rounded-[12px] text-[15px] transition"
                   >
                     Select Topic →
                   </button>
@@ -2468,7 +2700,7 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
                   </div>
                   <button
                     onClick={handlePyqQuiz}
-                    className="w-full bg-[#1A2332] hover:bg-[#243044] text-white font-semibold py-3 rounded-[12px] text-[15px] transition"
+                    className="w-full bg-[#183A37] hover:bg-[#224641] text-white font-semibold py-3 rounded-[12px] text-[15px] transition"
                   >
                     Start PYQs →
                   </button>
@@ -2481,7 +2713,7 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
               <div className="space-y-4 animate-fade-in">
                 <button
                   onClick={() => setTestState('idle')}
-                  className="text-[13px] font-semibold text-[#FF6B00] hover:underline"
+                  className="text-[13px] font-semibold text-[#94673C] hover:underline"
                 >
                   ← Back to Practice Zone
                 </button>
@@ -2495,17 +2727,17 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
                       onClick={() =>
                         startQuizWithTopics(item.title, `${item.title} Quick Quiz — 10Q`)
                       }
-                      className="w-full surface-card p-4 text-left hover:border-[#FF6B00] transition flex items-center justify-between"
+                      className="w-full surface-card p-4 text-left hover:border-[#94673C] transition flex items-center justify-between"
                     >
                       <div>
                         <div className="type-caption">
                           {item.icon} {item.subjectName}
                         </div>
-                        <div className="text-[15px] font-semibold text-[#111827] dark:text-white mt-0.5">
+                        <div className="text-[15px] font-semibold text-[#1E302D] dark:text-white mt-0.5">
                           {item.title}
                         </div>
                       </div>
-                      <span className="text-[#FF6B00] font-semibold text-sm">Start Practice →</span>
+                      <span className="text-[#94673C] font-semibold text-sm">Start Practice →</span>
                     </button>
                   ))}
                 </div>
@@ -2515,8 +2747,8 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
 
             {testState === 'loading' && (
               <div className="surface-card-elevated p-10 text-center space-y-3 mt-12">
-                <div className="w-7 h-7 border-2 border-[#FF6B00] border-t-transparent rounded-full animate-spin mx-auto" />
-                <h3 className="type-h3 font-semibold text-[#111827] dark:text-white">
+                <div className="w-7 h-7 border-2 border-[#94673C] border-t-transparent rounded-full animate-spin mx-auto" />
+                <h3 className="type-h3 font-semibold text-[#1E302D] dark:text-white">
                   Preparing {quizTitle}...
                 </h3>
                 <p className="type-caption">Setting up 10 UPSC-level conceptual MCQs for you</p>
@@ -2529,11 +2761,11 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
                   <span>
                     Question {currentQIndex + 1} of {quiz.length}
                   </span>
-                  <span className="text-[#10B981] font-semibold">Score: {score}</span>
+                  <span className="text-[#5B795F] font-semibold">Score: {score}</span>
                 </div>
 
                 <div className="surface-card-elevated p-6 min-h-[130px] flex items-center">
-                  <h3 className="type-h3 text-[#111827] dark:text-white font-semibold">
+                  <h3 className="type-h3 text-[#1E302D] dark:text-white font-semibold">
                     {quiz[currentQIndex].question}
                   </h3>
                 </div>
@@ -2545,12 +2777,12 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
                       onClick={() => setSelectedOption(opt)}
                       className={`w-full p-4 text-left rounded-[12px] border text-[15px] transition-all flex justify-between items-center ${
                         selectedOption === opt
-                          ? 'bg-[#1A2332] border-[#1A2332] text-white font-medium shadow-sm'
-                          : 'surface-card text-[#4B5563] dark:text-[#D1D5DB] hover:border-[#FF6B00]'
+                          ? 'bg-[#183A37] border-[#183A37] text-white font-medium shadow-sm'
+                          : 'surface-card text-[#52625B] dark:text-[#D6D0C3] hover:border-[#94673C]'
                       }`}
                     >
                       <span>{opt}</span>
-                      {selectedOption === opt && <span className="text-[#FF6B00]">●</span>}
+                      {selectedOption === opt && <span className="text-[#94673C]">●</span>}
                     </button>
                   ))}
                 </div>
@@ -2569,8 +2801,8 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
                   }}
                   className={`w-full py-3.5 rounded-[12px] font-semibold text-[15px] transition-all ${
                     selectedOption
-                      ? 'bg-[#FF6B00] hover:bg-[#E66000] text-white shadow-sm'
-                      : 'bg-[#E5E7EB] dark:bg-[#283548] text-[#9CA3AF] cursor-not-allowed'
+                      ? 'bg-[#94673C] hover:bg-[#79512E] text-white shadow-sm'
+                      : 'bg-[#E4DDD0] dark:bg-[#38534F] text-[#918D81] cursor-not-allowed'
                   }`}
                 >
                   {currentQIndex + 1 === quiz.length ? 'Finish practice' : 'Next question →'}
@@ -2586,9 +2818,9 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
                 </h2>
                 <div className="type-stat">
                   {score}{' '}
-                  <span className="text-[18px] text-[#9CA3AF] font-normal">/ {quiz.length}</span>
+                  <span className="text-[18px] text-[#918D81] font-normal">/ {quiz.length}</span>
                 </div>
-                <div className="inline-block bg-[#10B981]/10 text-[#10B981] text-[12px] font-semibold px-3 py-1 rounded-[12px]">
+                <div className="inline-block bg-[#5B795F]/10 text-[#5B795F] text-[12px] font-semibold px-3 py-1 rounded-[12px]">
                   {score >= 6
                     ? 'Strong performance! +10 XP earned 📈'
                     : 'Every topper started from zero. +5 XP earned!'}
@@ -2601,14 +2833,14 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
                 {score < 6 && (
                   <button
                     onClick={handleSmartQuiz}
-                    className="w-full bg-[#FF6B00] hover:bg-[#E66000] text-white font-semibold py-3 rounded-[12px] text-[15px] transition"
+                    className="w-full bg-[#94673C] hover:bg-[#79512E] text-white font-semibold py-3 rounded-[12px] text-[15px] transition"
                   >
                     Score low? Let's practice →
                   </button>
                 )}
                 <button
                   onClick={() => setTestState('idle')}
-                  className="w-full bg-[#1A2332] hover:bg-[#243044] text-white font-semibold py-3 rounded-[12px] text-[15px] transition"
+                  className="w-full bg-[#183A37] hover:bg-[#224641] text-white font-semibold py-3 rounded-[12px] text-[15px] transition"
                 >
                   Back to Practice Zone
                 </button>
@@ -2621,11 +2853,11 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
         {/* PROGRESS SCREEN (FIXED BADGE LOGIC + CLEAN QUIZ CARDS + FAB CLEAR)  */}
         {/* ------------------------------------------------------------------- */}
         {activeTab === 'progress' && (
-          <div className="max-w-xl mx-auto p-5 space-y-5 animate-fade-in">
-            <h1 className="type-h1">📊 Your Progress</h1>
+          <div className="progress-page max-w-xl mx-auto p-5 space-y-5 animate-fade-in">
+            <h1 className="type-h1 progress-title">📊 Your Progress</h1>
 
             {!hasQuizHistory ? (
-              <div className="surface-card-elevated p-7 text-center space-y-4">
+              <div className="progress-empty surface-card-elevated p-7 text-center space-y-4">
                 <div className="text-4xl">🚀</div>
                 <h2 className="type-h2">
                   {isHinglish ? 'Aaj se shuru karte hain! 💪' : "Let's start your progress chart! 💪"}
@@ -2633,12 +2865,12 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
                 <p className="type-body">
                   "Every UPSC topper started from zero. Take your first 10-question Polity quiz to unlock your accuracy and growth insights!"
                 </p>
-                <div className="inline-block bg-[#10B981]/10 text-[#10B981] text-[12px] font-semibold px-3 py-1 rounded-[12px]">
+                <div className="inline-block bg-[#5B795F]/10 text-[#5B795F] text-[12px] font-semibold px-3 py-1 rounded-[12px]">
                   ✅ {polityMasteredCount} topics already in Topics You Know
                 </div>
                 <button
                   onClick={handleSmartQuiz}
-                  className="w-full bg-[#FF6B00] hover:bg-[#E66000] text-white font-semibold py-3.5 rounded-[12px] text-[15px] transition shadow-sm"
+                  className="w-full bg-[#94673C] hover:bg-[#79512E] text-white font-semibold py-3.5 rounded-[12px] text-[15px] transition shadow-sm"
                 >
                   Start Practice →
                 </button>
@@ -2646,104 +2878,93 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
             ) : (
               <>
                 {isLowAccuracy && (
-                  <div className="surface-card-elevated p-4 border-l-4 border-l-[#FF6B00] space-y-2.5">
-                    <p className="type-body text-[#111827] dark:text-white font-medium">
+                  <div className="progress-nudge surface-card-elevated p-4 border-l-4 border-l-[#94673C] space-y-2.5">
+                    <p className="type-body text-[#1E302D] dark:text-white font-medium">
                       "Har topper ne zero se shuru kiya tha. Keep going."
                     </p>
                     <button
                       onClick={handleSmartQuiz}
-                      className="text-[13px] font-semibold text-[#FF6B00] hover:underline"
+                      className="text-[13px] font-semibold text-[#94673C] hover:underline"
                     >
                       Score low? Let's practice →
                     </button>
                   </div>
                 )}
 
-                <div className="surface-card-elevated p-5 space-y-3">
+                <div className="progress-summary surface-card-elevated p-5 space-y-3">
                   <div className="flex items-center justify-between">
-                    <h3 className="type-h3 font-semibold text-[#111827] dark:text-white">
-                      Your Growth Trajectory
-                    </h3>
-                    <span className="text-[12px] font-bold text-[#10B981] bg-[#10B981]/10 px-2.5 py-0.5 rounded-[12px]">
-                      {examResults.length} {examResults.length === 1 ? 'Quiz' : 'Quizzes'} Completed
+                    <h3 className="type-h3 font-semibold text-[#1E302D] dark:text-white">Practice summary</h3>
+                    <span className="text-[12px] font-bold text-[#45664A] bg-[#5B795F]/10 px-2.5 py-0.5 rounded-[12px]">
+                      {examResults.length} {examResults.length === 1 ? 'quiz' : 'quizzes'} saved
                     </span>
                   </div>
-                  <div className="w-full h-2.5 bg-[#E5E7EB] dark:bg-[#283548] rounded-full overflow-hidden">
+                  <div className="w-full h-2.5 bg-[#E4DDD0] dark:bg-[#38534F] rounded-full overflow-hidden">
                     {avgScore > 0 && (
                       <div
-                        className="h-full bg-[#10B981] rounded-full transition-all"
+                        className="h-full bg-[#5B795F] rounded-full transition-all"
                         style={{ width: `${avgScore}%` }}
                       />
                     )}
                   </div>
-                  <p className="type-caption text-[#10B981] font-medium">
-                    "Every practice quiz strengthens your UPSC Prelims accuracy!"
-                  </p>
+                  <p className="type-caption text-[#45664A] font-medium">Average accuracy across your saved quiz attempts.</p>
                 </div>
 
-                <div className="grid grid-cols-2 gap-4">
+                <div className="progress-stats grid grid-cols-2 gap-4">
                   <div className="surface-card p-5 text-center space-y-1">
                     <div className="type-stat">📈 {avgScore}%</div>
                     <div className="type-caption">Accuracy</div>
                   </div>
                   <div className="surface-card p-5 text-center">
-                    <div className="type-stat text-[#1A2332] dark:text-white">
+                    <div className="type-stat text-[#183A37] dark:text-white">
                       ✅ {polityMasteredCount}
                     </div>
                     <div className="type-caption mt-1">Topics Known</div>
                   </div>
                 </div>
 
-                <div className="surface-card p-5 space-y-2.5">
-                  <h3 className="type-h3 font-semibold text-[#111827] dark:text-white">
-                    💪 Strong Topics
-                  </h3>
-                  <div className="space-y-2 type-body">
-                    <div className="flex justify-between items-center">
-                      <span>• Source of Authority</span>
-                      <span className="text-[12px] font-semibold text-[#10B981]">Mastered</span>
+                <div className="progress-strong surface-card p-5 space-y-3">
+                  <h3 className="type-h3 font-semibold text-[#1E302D] dark:text-white">Areas you’re building on</h3>
+                  {strongestSubjects.length ? (
+                    <div className="space-y-2">
+                      {strongestSubjects.map((subject) => (
+                        <div key={subject.name} className="flex items-center justify-between gap-3 rounded-[10px] bg-[#5B795F]/10 px-3 py-2.5">
+                          <span className="text-[13px] font-medium text-[#43544E] dark:text-[#D6D0C3]">{subject.name}</span>
+                          <span className="text-[12px] font-bold text-[#45664A] dark:text-[#A1C39C]">{subject.score}%</span>
+                        </div>
+                      ))}
                     </div>
-                    <div className="flex justify-between items-center">
-                      <span>• Citizenship</span>
-                      <span className="text-[12px] font-semibold text-[#10B981]">Mastered</span>
-                    </div>
-                  </div>
+                  ) : (
+                    <p className="type-caption">Your strongest subjects will appear here as you complete diagnostics and practice check-ins.</p>
+                  )}
                 </div>
 
-                <div className="surface-card p-5 space-y-3">
-                  <h3 className="type-h3 font-semibold text-[#111827] dark:text-white">
-                    🎯 Focus Areas for Growth
-                  </h3>
-                  <div className="space-y-2 type-body">
-                    <div className="flex justify-between items-center">
-                      <span>• Fundamental Rights</span>
-                      <span className="text-[12px] font-semibold text-[#FF6B00] bg-[#FF6B00]/10 px-2 py-0.5 rounded-[12px]">
-                        High-yield • Revise
-                      </span>
+                <div className="progress-focus surface-card p-5 space-y-3">
+                  <h3 className="type-h3 font-semibold text-[#1E302D] dark:text-white">A useful next focus</h3>
+                  {growthSubjects.length ? (
+                    <div className="space-y-2">
+                      {growthSubjects.map((subject) => (
+                        <div key={subject.name} className="flex items-center justify-between gap-3 rounded-[10px] bg-[#94673C]/10 px-3 py-2.5">
+                          <span className="text-[13px] font-medium text-[#43544E] dark:text-[#D6D0C3]">{subject.name}</span>
+                          <span className="text-[12px] font-bold text-[#94673C]">{subject.score}%</span>
+                        </div>
+                      ))}
                     </div>
-                    <div className="flex justify-between items-center">
-                      <span>• Directive Principles</span>
-                      <span className="text-[12px] font-semibold text-[#FF6B00] bg-[#FF6B00]/10 px-2 py-0.5 rounded-[12px]">
-                        In progress
-                      </span>
-                    </div>
-                  </div>
+                  ) : (
+                    <p className="type-caption">Take a diagnostic to get a subject-by-subject focus suggestion.</p>
+                  )}
                   <button
-                    onClick={() =>
-                      startQuizWithTopics(
-                        'Fundamental Rights, Directive Principles of State Policy',
-                        'Polity Quick Quiz — 10Q'
-                      )
-                    }
-                    className="w-full bg-[#FF6B00] hover:bg-[#E66000] text-white font-semibold py-3 rounded-[12px] text-[14px] transition"
+                    onClick={() => growthSubjects.length
+                      ? startQuizWithTopics(growthSubjects.map((subject) => subject.name).join(', '), `Practice · ${growthSubjects[0].name}`)
+                      : handleSmartQuiz()}
+                    className="w-full bg-[#94673C] hover:bg-[#79512E] text-white font-semibold py-3 rounded-[12px] text-[14px] transition"
                   >
-                    Score low? Let's practice →
+                    Practice a focus area →
                   </button>
                 </div>
 
                 {/* Recent Quizzes (Strict Badge Conditional + Clean Card Layout) */}
-                <div className="space-y-3">
-                  <h3 className="type-h3 font-semibold text-[#111827] dark:text-white">
+                <div className="progress-history space-y-3">
+                  <h3 className="type-h3 font-semibold text-[#1E302D] dark:text-white">
                     Recent Quizzes
                   </h3>
                   {examResults.slice(0, 5).map((res, i) => {
@@ -2756,25 +2977,25 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
                     if (prevRes) {
                       if (res.score > prevRes.score && res.score > 0) {
                         badgeText = 'Improvement detected! 📈';
-                        badgeStyle = 'bg-[#10B981]/10 text-[#10B981]';
+                        badgeStyle = 'bg-[#5B795F]/10 text-[#5B795F]';
                       } else if (res.score < prevRes.score || res.score === 0) {
                         badgeText = 'Needs Revision ⚠️';
-                        badgeStyle = 'bg-[#FF6B00]/10 text-[#FF6B00]';
+                        badgeStyle = 'bg-[#94673C]/10 text-[#94673C]';
                       }
                     } else {
                       if (res.score >= 6) {
                         badgeText = 'Great Start! 📈';
-                        badgeStyle = 'bg-[#10B981]/10 text-[#10B981]';
+                        badgeStyle = 'bg-[#5B795F]/10 text-[#5B795F]';
                       } else if (res.score < 5) {
                         badgeText = 'Needs Revision ⚠️';
-                        badgeStyle = 'bg-[#FF6B00]/10 text-[#FF6B00]';
+                        badgeStyle = 'bg-[#94673C]/10 text-[#94673C]';
                       }
                     }
 
                     return (
                       <div key={i} className="surface-card p-4 space-y-2.5">
                         <div className="flex items-center justify-between gap-2">
-                          <div className="text-[15px] font-semibold text-[#111827] dark:text-white">
+                          <div className="text-[15px] font-semibold text-[#1E302D] dark:text-white">
                             {cleanCopy(res.topics_covered) || 'Polity Quick Quiz — 10Q'} •{' '}
                             <span className="type-caption font-normal">
                               {new Date(res.created_at).toLocaleDateString('en-IN', {
@@ -2793,14 +3014,14 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
                         </div>
 
                         <div className="flex items-center gap-3">
-                          <span className="text-[13px] font-bold text-[#111827] dark:text-white">
+                          <span className="text-[13px] font-bold text-[#1E302D] dark:text-white">
                             {res.score}/{res.total_questions}
                           </span>
-                          <div className="flex-1 h-2 bg-[#E5E7EB] dark:bg-[#283548] rounded-full overflow-hidden">
+                          <div className="flex-1 h-2 bg-[#E4DDD0] dark:bg-[#38534F] rounded-full overflow-hidden">
                             {pct > 0 && (
                               <div
                                 className={`h-full rounded-full ${
-                                  pct >= 50 ? 'bg-[#10B981]' : 'bg-[#FF6B00]'
+                                  pct >= 50 ? 'bg-[#5B795F]' : 'bg-[#94673C]'
                                 }`}
                                 style={{ width: `${pct}%` }}
                               />
@@ -2812,7 +3033,7 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
                         <div>
                           <button
                             onClick={() => setViewingSwot(res)}
-                            className="text-[13px] font-semibold text-[#FF6B00] hover:underline"
+                            className="text-[13px] font-semibold text-[#94673C] hover:underline"
                           >
                             View Analysis →
                           </button>
@@ -2826,19 +3047,19 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
             )}
 
               {viewingSwot && (
-              <div className="fixed inset-0 z-[70] bg-[#111827]/60 flex items-center justify-center p-4 animate-fade-in">
+              <div className="fixed inset-0 z-[70] bg-[#1E302D]/60 flex items-center justify-center p-4 animate-fade-in">
                 <div className="surface-card-elevated w-full max-w-sm p-7 relative max-h-[80vh] overflow-y-auto">
                   <button
                     onClick={() => setViewingSwot(null)}
-                    className="absolute top-4 right-4 text-[#9CA3AF] hover:text-[#111827] dark:hover:text-white font-bold"
+                    className="absolute top-4 right-4 text-[#918D81] hover:text-[#1E302D] dark:hover:text-white font-bold"
                   >
                     ✕
                   </button>
                   <h2 className="type-h2 mb-1">Mentor Feedback & SWOT</h2>
-                  <div className="type-caption text-[#FF6B00] font-medium mb-4">
+                  <div className="type-caption text-[#94673C] font-medium mb-4">
                     Score: {viewingSwot.score}/{viewingSwot.total_questions}
                   </div>
-                  <div className="bg-[#F9FAFB] dark:bg-[#0F1724] p-4 rounded-[12px] border border-[#E5E7EB] dark:border-[#283548]">
+                  <div className="bg-[#F2EEE4] dark:bg-[#102724] p-4 rounded-[12px] border border-[#E4DDD0] dark:border-[#38534F]">
                     <FormattedAIMessage
                       text={
                         viewingSwot.swot_analysis ||
@@ -2868,24 +3089,24 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
                 leaderboard.map((user, index) => (
                   <div
                     key={index}
-                    className={`flex items-center justify-between p-4 border-b border-[#E5E7EB] dark:border-[#283548] last:border-0 ${
-                      index === 0 ? 'bg-[#FF6B00]/5' : ''
+                    className={`flex items-center justify-between p-4 border-b border-[#E4DDD0] dark:border-[#38534F] last:border-0 ${
+                      index === 0 ? 'bg-[#94673C]/5' : ''
                     }`}
                   >
                     <div className="flex items-center gap-3.5">
                       <div
                         className={`w-8 h-8 rounded-[12px] flex items-center justify-center font-bold text-[12px] ${
                           index === 0
-                            ? 'bg-[#FF6B00] text-white'
+                            ? 'bg-[#94673C] text-white'
                             : index === 1
-                            ? 'bg-[#1A2332] text-white'
-                            : 'bg-[#F9FAFB] dark:bg-[#0F1724] text-[#6B7280] border border-[#E5E7EB] dark:border-[#283548]'
+                            ? 'bg-[#183A37] text-white'
+                            : 'bg-[#F2EEE4] dark:bg-[#102724] text-[#737C72] border border-[#E4DDD0] dark:border-[#38534F]'
                         }`}
                       >
                         {index + 1}
                       </div>
                       <div>
-                        <div className="font-semibold text-[15px] text-[#111827] dark:text-white">
+                        <div className="font-semibold text-[15px] text-[#1E302D] dark:text-white">
                           {user.full_name || user.username || 'Aspirant'}
                         </div>
                         <div className="type-caption flex gap-2.5 mt-0.5">
@@ -2894,7 +3115,7 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
                         </div>
                       </div>
                     </div>
-                    <div className="text-[15px] font-bold text-[#10B981]">{user.xp || 0} XP</div>
+                    <div className="text-[15px] font-bold text-[#5B795F]">{user.xp || 0} XP</div>
                   </div>
                 ))
               )}
@@ -2909,12 +3130,12 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
             <h1 className="type-h1 mb-5">📋 My Student ID</h1>
             <div className="surface-card-elevated p-6 mb-6">
               <div className="flex items-center gap-4 mb-6">
-                <div className="w-14 h-14 bg-[#1A2332] text-white rounded-[12px] flex items-center justify-center text-2xl font-bold">
+                <div className="w-14 h-14 bg-[#183A37] text-white rounded-[12px] flex items-center justify-center text-2xl font-bold">
                   {firstName.charAt(0).toUpperCase()}
                 </div>
                 <div>
                   <h2 className="type-h2">{displayName}</h2>
-                  <span className="inline-block mt-1 text-[12px] font-medium bg-[#10B981]/10 text-[#10B981] px-2.5 py-0.5 rounded-[12px]">
+                  <span className="inline-block mt-1 text-[12px] font-medium bg-[#5B795F]/10 text-[#5B795F] px-2.5 py-0.5 rounded-[12px]">
                     {isEmptyProgress
                       ? isHinglish
                         ? 'Aaj se shuru karte hain! 💪'
@@ -2924,35 +3145,35 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
                 </div>
               </div>
               <div className="space-y-3 type-body">
-                <div className="flex justify-between border-b border-[#E5E7EB] dark:border-[#283548] pb-2.5">
-                  <span className="text-[#6B7280] dark:text-[#9CA3AF]">Education</span>
-                  <span className="font-medium text-[#111827] dark:text-white">
+                <div className="flex justify-between border-b border-[#E4DDD0] dark:border-[#38534F] pb-2.5">
+                  <span className="text-[#737C72] dark:text-[#918D81]">Education</span>
+                  <span className="font-medium text-[#1E302D] dark:text-white">
                     {userProfile?.education_level || 'Not set'}
                   </span>
                 </div>
-                <div className="flex justify-between border-b border-[#E5E7EB] dark:border-[#283548] pb-2.5">
-                  <span className="text-[#6B7280] dark:text-[#9CA3AF]">Institution</span>
-                  <span className="font-medium text-[#111827] dark:text-white">
+                <div className="flex justify-between border-b border-[#E4DDD0] dark:border-[#38534F] pb-2.5">
+                  <span className="text-[#737C72] dark:text-[#918D81]">Institution</span>
+                  <span className="font-medium text-[#1E302D] dark:text-white">
                     {userProfile?.institution || 'Not set'}
                   </span>
                 </div>
                 <div className="flex justify-between pb-1">
-                  <span className="text-[#6B7280] dark:text-[#9CA3AF]">City</span>
-                  <span className="font-medium text-[#111827] dark:text-white">
+                  <span className="text-[#737C72] dark:text-[#918D81]">City</span>
+                  <span className="font-medium text-[#1E302D] dark:text-white">
                     {userProfile?.city || 'Not set'}
                   </span>
                 </div>
               </div>
               <button
                 onClick={() => setEditingProfile(true)}
-                className="mt-6 w-full bg-[#1A2332] hover:bg-[#243044] text-white py-3 rounded-[12px] text-[15px] font-semibold transition"
+                className="mt-6 w-full bg-[#183A37] hover:bg-[#224641] text-white py-3 rounded-[12px] text-[15px] font-semibold transition"
               >
                 Edit profile
               </button>
             </div>
 
             {editingProfile && (
-              <div className="fixed inset-0 z-[60] bg-[#111827]/60 flex items-center justify-center p-4">
+              <div className="fixed inset-0 z-[60] bg-[#1E302D]/60 flex items-center justify-center p-4">
                 <div className="surface-card-elevated w-full max-w-md p-6">
                   <h2 className="type-h2 mb-4">
                     {isNewUser ? 'Set up your Student ID' : 'Edit your details'}
@@ -2962,39 +3183,39 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
                       placeholder="Full name (required)"
                       value={formData.full_name}
                       onChange={(e) => setFormData({ ...formData, full_name: e.target.value })}
-                      className="w-full bg-[#F9FAFB] dark:bg-[#0F1724] border border-[#E5E7EB] dark:border-[#283548] rounded-[12px] p-3 text-[15px] text-[#111827] dark:text-white focus:outline-none focus:border-[#FF6B00]"
+                      className="w-full bg-[#F2EEE4] dark:bg-[#102724] border border-[#E4DDD0] dark:border-[#38534F] rounded-[12px] p-3 text-[15px] text-[#1E302D] dark:text-white focus:outline-none focus:border-[#94673C]"
                     />
                     <input
                       placeholder="Class / Degree"
                       value={formData.education_level}
                       onChange={(e) => setFormData({ ...formData, education_level: e.target.value })}
-                      className="w-full bg-[#F9FAFB] dark:bg-[#0F1724] border border-[#E5E7EB] dark:border-[#283548] rounded-[12px] p-3 text-[15px] text-[#111827] dark:text-white focus:outline-none focus:border-[#FF6B00]"
+                      className="w-full bg-[#F2EEE4] dark:bg-[#102724] border border-[#E4DDD0] dark:border-[#38534F] rounded-[12px] p-3 text-[15px] text-[#1E302D] dark:text-white focus:outline-none focus:border-[#94673C]"
                     />
                     <input
                       placeholder="Institution"
                       value={formData.institution}
                       onChange={(e) => setFormData({ ...formData, institution: e.target.value })}
-                      className="w-full bg-[#F9FAFB] dark:bg-[#0F1724] border border-[#E5E7EB] dark:border-[#283548] rounded-[12px] p-3 text-[15px] text-[#111827] dark:text-white focus:outline-none focus:border-[#FF6B00]"
+                      className="w-full bg-[#F2EEE4] dark:bg-[#102724] border border-[#E4DDD0] dark:border-[#38534F] rounded-[12px] p-3 text-[15px] text-[#1E302D] dark:text-white focus:outline-none focus:border-[#94673C]"
                     />
                     <input
                       placeholder="City"
                       value={formData.city}
                       onChange={(e) => setFormData({ ...formData, city: e.target.value })}
-                      className="w-full bg-[#F9FAFB] dark:bg-[#0F1724] border border-[#E5E7EB] dark:border-[#283548] rounded-[12px] p-3 text-[15px] text-[#111827] dark:text-white focus:outline-none focus:border-[#FF6B00]"
+                      className="w-full bg-[#F2EEE4] dark:bg-[#102724] border border-[#E4DDD0] dark:border-[#38534F] rounded-[12px] p-3 text-[15px] text-[#1E302D] dark:text-white focus:outline-none focus:border-[#94673C]"
                     />
                   </div>
                   <div className="flex gap-3 mt-5">
                     {!isNewUser && (
                       <button
                         onClick={() => setEditingProfile(false)}
-                        className="flex-1 py-3 rounded-[12px] text-[15px] font-medium text-[#6B7280] hover:bg-[#F9FAFB] dark:hover:bg-[#243044]"
+                        className="flex-1 py-3 rounded-[12px] text-[15px] font-medium text-[#737C72] hover:bg-[#F2EEE4] dark:hover:bg-[#224641]"
                       >
                         Cancel
                       </button>
                     )}
                     <button
                       onClick={saveProfile}
-                      className="flex-1 bg-[#FF6B00] hover:bg-[#E66000] text-white py-3 rounded-[12px] text-[15px] font-semibold shadow-sm"
+                      className="flex-1 bg-[#94673C] hover:bg-[#79512E] text-white py-3 rounded-[12px] text-[15px] font-semibold shadow-sm"
                     >
                       Save
                     </button>
@@ -3013,7 +3234,7 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-[80] flex items-center justify-center bg-[#111827]/65 p-3 sm:p-5"
+            className="fixed inset-0 z-[80] flex items-center justify-center bg-[#1E302D]/65 p-3 sm:p-5"
             ref={diagnosticDialogRef}
             tabIndex={-1}
             role="dialog"
@@ -3028,85 +3249,111 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
             >
               <div className="flex items-start justify-between gap-3">
                 <div>
-                  <div className="text-[11px] font-bold uppercase tracking-[0.12em] text-[#FF6B00]">Your starting point</div>
+                  <div className="text-[11px] font-bold uppercase tracking-[0.12em] text-[#94673C]">Your starting point</div>
                   <h2 id="diagnostic-title" className="type-h2 mt-1">{diagnosticFinished ? 'Diagnostic complete' : 'UPSC baseline diagnostic'}</h2>
                 </div>
-                <button onClick={() => setDiagnosticOpen(false)} className="rounded-[9px] px-2 py-1 text-[#6B7280] hover:bg-[#F3F4F6] dark:hover:bg-[#243044]" aria-label="Close diagnostic">✕</button>
+                <button onClick={saveDiagnosticAndClose} className="rounded-[9px] px-2 py-1 text-[#737C72] hover:bg-[#F2EEE4] dark:hover:bg-[#224641]" aria-label="Save progress and close diagnostic">✕</button>
               </div>
 
               {diagnosticFinished ? (
                 <div className="mt-5 space-y-4">
-                  <div className="rounded-[12px] bg-[#FF6B00]/10 p-4 text-center">
-                    <div className="text-[30px] font-bold text-[#FF6B00]">{diagnosticResult?.correct}/{diagnosticResult?.total}</div>
-                    <div className="text-[13px] text-[#374151] dark:text-[#D1D5DB]">Your baseline score</div>
+                  <div className="rounded-[12px] bg-[#94673C]/10 p-4 text-center">
+                    <div className="text-[30px] font-bold text-[#94673C]">{diagnosticResult?.correct}/{diagnosticResult?.total}</div>
+                    <div className="text-[13px] text-[#43544E] dark:text-[#D6D0C3]">Your baseline score</div>
                   </div>
                   <div className="space-y-2">
-                    {roadmapSubjects.map((subject) => {
-                      const stats = diagnosticResult?.subjectStats?.[subject.id];
-                      if (!stats) return null;
-                      const percent = Math.round((stats.correct / stats.total) * 100);
+                    {selectedExamSubjects.map((subject) => {
+                      const percent = diagnosticResult?.scores?.[subject.name];
+                      if (!Number.isFinite(Number(percent))) return null;
                       return (
-                        <div key={subject.id} className="flex items-center justify-between rounded-[10px] bg-[#F9FAFB] dark:bg-[#0F1724] p-3">
-                          <span className="text-[13px] font-semibold text-[#111827] dark:text-white">{subject.icon} {subject.label}</span>
-                          <span className="text-[12px] font-bold text-[#FF6B00]">{stats.correct}/{stats.total} · {percent}%</span>
+                        <div key={subject.name} className="flex items-center justify-between rounded-[10px] bg-[#F2EEE4] dark:bg-[#102724] p-3">
+                          <span className="text-[13px] font-semibold text-[#1E302D] dark:text-white">{subject.icon} {subject.name}</span>
+                          <span className="text-[12px] font-bold text-[#94673C]">{Math.round(Number(percent))}%</span>
                         </div>
                       );
                     })}
                   </div>
-                  <p className="text-[11px] leading-relaxed text-[#6B7280] dark:text-[#9CA3AF]">This short check is a planning baseline, not a prediction of exam selection. Your roadmap is now ordered from the areas that need the most practice.</p>
-                  <button onClick={() => setDiagnosticOpen(false)} className="w-full rounded-[11px] bg-[#FF6B00] py-3 text-[14px] font-semibold text-white hover:bg-[#E66000]">See my adaptive roadmap →</button>
+                  {diagnosticSubmitting && <p role="status" className="text-[12px] text-[#737C72]">Submitting scores to the study service and building your first roadmap…</p>}
+                  {studyApiError && <p role="alert" className="text-[12px] text-[#B91C1C]">{studyApiError}</p>}
+                  <p className="text-[11px] leading-relaxed text-[#737C72] dark:text-[#918D81]">This diagnostic is a baseline, not a pass/fail label or selection prediction. MCQs use +2 for correct, −⅔ for incorrect, and 0 for skipped; subjects without a question bank are clearly marked as self-ratings.</p>
+                  <button onClick={() => setDiagnosticOpen(false)} className="w-full rounded-[11px] bg-[#94673C] py-3 text-[14px] font-semibold text-white hover:bg-[#79512E]">{roadmapResponse ? 'See my roadmap →' : 'Close and retry later'}</button>
                 </div>
               ) : diagnosticQuestions.length === 0 ? (
                 <div className="mt-5 space-y-4">
                   <p className="type-body">Choose at least one subject in your plan before starting the diagnostic.</p>
-                  <button onClick={() => setDiagnosticOpen(false)} className="w-full rounded-[11px] bg-[#1A2332] py-3 text-[14px] font-semibold text-white">Close and edit plan</button>
+                  <button onClick={() => setDiagnosticOpen(false)} className="w-full rounded-[11px] bg-[#183A37] py-3 text-[14px] font-semibold text-white">Close and edit plan</button>
                 </div>
               ) : (
                 <>
-                  <div className="mt-4 flex items-center justify-between text-[11px] text-[#6B7280] dark:text-[#9CA3AF]">
+                  <div className="mt-4 flex items-center justify-between text-[11px] text-[#737C72] dark:text-[#918D81]">
                     <span>Question {diagnosticIndex + 1} of {diagnosticQuestions.length}</span>
                     <span>{Math.round(((diagnosticIndex + 1) / diagnosticQuestions.length) * 100)}% complete</span>
                   </div>
-                  <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[#E5E7EB] dark:bg-[#283548]">
-                    <div className="h-full rounded-full bg-[#FF6B00] transition-all" style={{ width: `${((diagnosticIndex + 1) / diagnosticQuestions.length) * 100}%` }} />
+                  <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[#E4DDD0] dark:bg-[#38534F]">
+                    <div className="h-full rounded-full bg-[#94673C] transition-all" style={{ width: `${((diagnosticIndex + 1) / diagnosticQuestions.length) * 100}%` }} />
                   </div>
-                  <div className="mt-5 rounded-[12px] border border-[#E5E7EB] dark:border-[#283548] p-4">
-                    <div className="text-[10px] font-bold uppercase tracking-[0.1em] text-[#FF6B00]">
-                      {diagnosticQuestions[diagnosticIndex]?.subject === 'optional' && selectedOptionalSubject
-                        ? `Mains Optional · ${selectedOptionalSubject}`
-                        : EXAM_SUBJECTS.find((subject) => subject.id === diagnosticQuestions[diagnosticIndex]?.subject)?.label}
-                    </div>
-                    <h3 className="mt-2 text-[16px] font-semibold leading-relaxed text-[#111827] dark:text-white">{diagnosticQuestions[diagnosticIndex]?.prompt}</h3>
-                    <div className="mt-4 space-y-2" role="radiogroup" aria-label="Answer choices">
-                      {diagnosticQuestions[diagnosticIndex]?.options.map((option, optionIndex) => {
-                        const selected = diagnosticAnswers[diagnosticIndex] === optionIndex;
-                        return (
-                          <button
-                            key={option}
-                            role="radio"
-                            aria-checked={selected}
-                            onClick={() => setDiagnosticAnswers((previous) => previous.map((answer, index) => index === diagnosticIndex ? optionIndex : answer))}
-                            className={`w-full rounded-[10px] border p-3 text-left text-[13px] transition ${selected ? 'border-[#FF6B00] bg-[#FF6B00]/10 text-[#111827] dark:text-white' : 'border-[#E5E7EB] dark:border-[#283548] text-[#374151] dark:text-[#D1D5DB] hover:border-[#FF6B00]/50'}`}
-                          >
-                            <span className="mr-2 inline-flex h-5 w-5 items-center justify-center rounded-full border text-[10px] font-bold">{String.fromCharCode(65 + optionIndex)}</span>{option}
-                          </button>
-                        );
-                      })}
-                    </div>
+                  <div className="mt-5 rounded-[12px] border border-[#E4DDD0] dark:border-[#38534F] p-4">
+                    <div className="text-[10px] font-bold uppercase tracking-[0.1em] text-[#94673C]">{diagnosticQuestions[diagnosticIndex]?.catalogSubject}</div>
+                    <h3 className="mt-2 text-[16px] font-semibold leading-relaxed text-[#1E302D] dark:text-white">{diagnosticQuestions[diagnosticIndex]?.prompt}</h3>
+                    {diagnosticQuestions[diagnosticIndex]?.kind === 'self' ? (
+                      <label className="mt-5 block text-[13px] font-semibold text-[#43544E] dark:text-[#D6D0C3]">
+                        {diagnosticAnswers[diagnosticIndex] === null || diagnosticAnswers[diagnosticIndex] === undefined
+                          ? 'Choose your confidence level'
+                          : `Confidence: ${diagnosticAnswers[diagnosticIndex]}%`}
+                        <input
+                          type="range"
+                          min="0"
+                          max="100"
+                          step="5"
+                          value={diagnosticAnswers[diagnosticIndex] ?? 50}
+                          onChange={(event) => setDiagnosticAnswers((previous) => previous.map((answer, index) => index === diagnosticIndex ? Number(event.target.value) : answer))}
+                          className="mt-3 w-full accent-[#94673C]"
+                        />
+                        <span className="mt-1 flex justify-between text-[10px] font-normal text-[#918D81]"><span>New to this</span><span>Very confident</span></span>
+                      </label>
+                    ) : (
+                      <div className="mt-4 space-y-2" role="radiogroup" aria-label="Answer choices">
+                        {diagnosticQuestions[diagnosticIndex]?.options.map((option, optionIndex) => {
+                          const selected = diagnosticAnswers[diagnosticIndex] === optionIndex;
+                          return (
+                            <button
+                              key={option}
+                              role="radio"
+                              aria-checked={selected}
+                              onClick={() => setDiagnosticAnswers((previous) => previous.map((answer, index) => index === diagnosticIndex ? optionIndex : answer))}
+                              className={`w-full rounded-[10px] border p-3 text-left text-[13px] transition ${selected ? 'border-[#94673C] bg-[#94673C]/10 text-[#1E302D] dark:text-white' : 'border-[#E4DDD0] dark:border-[#38534F] text-[#43544E] dark:text-[#D6D0C3] hover:border-[#94673C]/50'}`}
+                            >
+                              <span className="mr-2 inline-flex h-5 w-5 items-center justify-center rounded-full border text-[10px] font-bold">{String.fromCharCode(65 + optionIndex)}</span>{option}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
-                  <div className="mt-4 flex items-center justify-between gap-3">
+                  <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
                     <button
                       onClick={() => setDiagnosticIndex((index) => Math.max(0, index - 1))}
                       disabled={diagnosticIndex === 0}
-                      className="rounded-[10px] border border-[#E5E7EB] dark:border-[#283548] px-4 py-2.5 text-[13px] font-semibold text-[#374151] dark:text-[#D1D5DB] disabled:opacity-40"
+                      className="rounded-[10px] border border-[#E4DDD0] dark:border-[#38534F] px-3 py-2.5 text-[12px] font-semibold text-[#43544E] dark:text-[#D6D0C3] disabled:opacity-40"
                     >Back</button>
+                    {diagnosticQuestions[diagnosticIndex]?.kind === 'mcq' && (
+                      <button
+                        onClick={() => {
+                          const nextAnswers = diagnosticAnswers.map((answer, index) => index === diagnosticIndex ? -1 : answer);
+                          setDiagnosticAnswers(nextAnswers);
+                          if (diagnosticIndex === diagnosticQuestions.length - 1) completeDiagnostic(nextAnswers);
+                          else setDiagnosticIndex((index) => index + 1);
+                        }}
+                        className="rounded-[10px] border border-[#E4DDD0] dark:border-[#38534F] px-3 py-2.5 text-[12px] font-semibold text-[#737C72] dark:text-[#D6D0C3]"
+                      >Skip · 0 marks</button>
+                    )}
                     <button
                       onClick={() => diagnosticIndex === diagnosticQuestions.length - 1 ? completeDiagnostic() : setDiagnosticIndex((index) => index + 1)}
                       disabled={diagnosticAnswers[diagnosticIndex] === null || diagnosticAnswers[diagnosticIndex] === undefined}
-                      className="rounded-[10px] bg-[#FF6B00] px-4 py-2.5 text-[13px] font-semibold text-white hover:bg-[#E66000] disabled:opacity-40"
-                    >{diagnosticIndex === diagnosticQuestions.length - 1 ? 'Finish diagnostic' : 'Next question →'}</button>
+                      className="rounded-[10px] bg-[#94673C] px-3 py-2.5 text-[12px] font-semibold text-white hover:bg-[#79512E] disabled:opacity-40"
+                    >{diagnosticIndex === diagnosticQuestions.length - 1 ? 'Finish diagnostic' : 'Next →'}</button>
                   </div>
-                  <p className="mt-3 text-[10px] text-[#9CA3AF]">Your answers are saved on this device and used to rank your study priorities.</p>
+                  <p className="mt-3 text-[10px] text-[#918D81]">Your answer choices remain on this device during the test. Answers are not revealed before submission.</p>
                 </>
               )}
             </motion.section>
@@ -3123,7 +3370,7 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
             setIsChatOpen(true);
             setTimeout(() => chatInputRef.current?.focus(), 120);
           }}
-          className="fixed bottom-20 right-4 z-40 bg-[#FF6B00] hover:bg-[#E66000] active:scale-95 text-white font-semibold text-[14px] px-4 py-3 rounded-full shadow-lg flex items-center gap-2 transition-all"
+          className="fixed bottom-20 right-4 z-40 bg-[#94673C] hover:bg-[#79512E] active:scale-95 text-white font-semibold text-[14px] px-4 py-3 rounded-full shadow-lg flex items-center gap-2 transition-all"
         >
           <span>Ask Doubt 💬</span>
         </button>
@@ -3139,10 +3386,10 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
             animate={{ y: 0 }}
             exit={{ y: '100%' }}
             transition={{ type: 'spring', damping: 28, stiffness: 260 }}
-            className="fixed inset-0 z-50 bg-[#FFFFFF] dark:bg-[#0F1724] flex flex-col overflow-hidden"
+            className="fixed inset-0 z-50 bg-[#FBF8F1] dark:bg-[#102724] flex flex-col overflow-hidden"
           >
             {/* Solid Top Bar (Zero Clipping) */}
-            <div className="shrink-0 z-50 px-4 sm:px-5 py-3.5 bg-[#FFFFFF] dark:bg-[#1A2332] border-b border-[#E5E7EB] dark:border-[#283548] flex items-center justify-between gap-2 shadow-sm">
+            <div className="shrink-0 z-50 px-4 sm:px-5 py-3.5 bg-[#FBF8F1] dark:bg-[#183A37] border-b border-[#E4DDD0] dark:border-[#38534F] flex items-center justify-between gap-2 shadow-sm">
               <div>
                 <h2 className="type-h2 flex items-center gap-2">
                   <span>🤖</span>
@@ -3153,13 +3400,13 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
               <div className="flex items-center gap-2">
                 <button
                   onClick={toggleLanguage}
-                  className="px-2.5 py-1.5 rounded-[12px] border border-[#E5E7EB] dark:border-[#283548] bg-[#F9FAFB] dark:bg-[#0F1724] text-[12px] font-semibold text-[#FF6B00] hover:border-[#FF6B00] transition"
+                  className="px-2.5 py-1.5 rounded-[12px] border border-[#E4DDD0] dark:border-[#38534F] bg-[#F2EEE4] dark:bg-[#102724] text-[12px] font-semibold text-[#94673C] hover:border-[#94673C] transition"
                 >
                   🌐 {language}
                 </button>
                 <button
                   onClick={() => setIsChatOpen(false)}
-                  className="px-3 py-1.5 rounded-[12px] border border-[#E5E7EB] dark:border-[#283548] bg-[#F9FAFB] dark:bg-[#0F1724] text-[12px] font-semibold text-[#111827] dark:text-white hover:border-[#FF6B00] transition"
+                  className="px-3 py-1.5 rounded-[12px] border border-[#E4DDD0] dark:border-[#38534F] bg-[#F2EEE4] dark:bg-[#102724] text-[12px] font-semibold text-[#1E302D] dark:text-white hover:border-[#94673C] transition"
                 >
                   Close ✕
                 </button>
@@ -3170,8 +3417,8 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
             <div className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 pt-5 pb-24 space-y-4 max-w-2xl w-full mx-auto">
               {/* AI Welcome Card */}
               <div className="surface-card-elevated p-5 space-y-3">
-                <div className="text-[12px] font-bold text-[#FF6B00]">AI Mentor</div>
-                <p className="type-body text-[#111827] dark:text-white font-medium">
+                <div className="text-[12px] font-bold text-[#94673C]">AI Mentor</div>
+                <p className="type-body text-[#1E302D] dark:text-white font-medium">
                   {aiWelcomeMessage}
                 </p>
                 <div className="pt-1">
@@ -3186,7 +3433,7 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
                       <button
                         key={chip}
                         onClick={() => sendChatMessage(chip)}
-                        className="px-3 py-1.5 rounded-[12px] bg-[#F9FAFB] dark:bg-[#0F1724] border border-[#E5E7EB] dark:border-[#283548] hover:border-[#FF6B00] text-[13px] font-medium text-[#111827] dark:text-white transition"
+                        className="px-3 py-1.5 rounded-[12px] bg-[#F2EEE4] dark:bg-[#102724] border border-[#E4DDD0] dark:border-[#38534F] hover:border-[#94673C] text-[13px] font-medium text-[#1E302D] dark:text-white transition"
                       >
                         {chip}
                       </button>
@@ -3202,16 +3449,16 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
                   className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'} animate-fade-in`}
                 >
                   {m.role === 'user' ? (
-                    <div className="max-w-[82%] bg-[#1A2332] text-white p-4 rounded-[12px] shadow-sm">
+                    <div className="max-w-[82%] bg-[#183A37] text-white p-4 rounded-[12px] shadow-sm">
                       <div className="text-[11px] font-semibold text-white/60 mb-1">You</div>
                       <div className="text-[15px] leading-[1.6] whitespace-pre-wrap">{m.text}</div>
                     </div>
                   ) : (
                     <div className="max-w-[94%] surface-card-elevated p-5 space-y-3">
                       <div className="flex items-center justify-between">
-                        <span className="text-[12px] font-bold text-[#FF6B00]">AI Mentor</span>
+                        <span className="text-[12px] font-bold text-[#94673C]">AI Mentor</span>
                         {m.saved && (
-                          <span className="text-[11px] font-semibold text-[#10B981]">
+                          <span className="text-[11px] font-semibold text-[#5B795F]">
                             ✓ Saved to Topics You Know ✅
                           </span>
                         )}
@@ -3220,7 +3467,7 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
                       <FormattedAIMessage text={m.text} />
 
                       {/* Action Buttons After Each AI Response */}
-                      <div className="pt-3 border-t border-[#E5E7EB] dark:border-[#283548] flex flex-wrap gap-2">
+                      <div className="pt-3 border-t border-[#E4DDD0] dark:border-[#38534F] flex flex-wrap gap-2">
                         <button
                           onClick={() =>
                             saveTopicToMastered(
@@ -3228,7 +3475,7 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
                               m.text
                             )
                           }
-                          className="px-3 py-1.5 rounded-[12px] bg-[#10B981]/10 hover:bg-[#10B981]/20 text-[#10B981] text-[12px] font-semibold transition"
+                          className="px-3 py-1.5 rounded-[12px] bg-[#5B795F]/10 hover:bg-[#5B795F]/20 text-[#5B795F] text-[12px] font-semibold transition"
                         >
                           Save to Notes 📌
                         </button>
@@ -3239,7 +3486,7 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
                               'Polity Quick Quiz — 10Q'
                             )
                           }
-                          className="px-3 py-1.5 rounded-[12px] bg-[#FF6B00]/10 hover:bg-[#FF6B00]/20 text-[#FF6B00] text-[12px] font-semibold transition"
+                          className="px-3 py-1.5 rounded-[12px] bg-[#94673C]/10 hover:bg-[#94673C]/20 text-[#94673C] text-[12px] font-semibold transition"
                         >
                           Quiz me on this ✍️
                         </button>
@@ -3249,7 +3496,7 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
                               'Explain this more simply in easy language with a practical Indian example.'
                             )
                           }
-                          className="px-3 py-1.5 rounded-[12px] bg-[#F9FAFB] dark:bg-[#0F1724] border border-[#E5E7EB] dark:border-[#283548] hover:border-[#1A2332] text-[#374151] dark:text-[#D1D5DB] text-[12px] font-medium transition"
+                          className="px-3 py-1.5 rounded-[12px] bg-[#F2EEE4] dark:bg-[#102724] border border-[#E4DDD0] dark:border-[#38534F] hover:border-[#183A37] text-[#43544E] dark:text-[#D6D0C3] text-[12px] font-medium transition"
                         >
                           Explain more simply 🔄
                         </button>
@@ -3262,8 +3509,8 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
               {/* Typing Indicator */}
               {loading && (
                 <div className="flex justify-start">
-                  <div className="surface-card px-4 py-3 flex items-center gap-2.5 text-[13px] font-medium text-[#6B7280] dark:text-[#9CA3AF]">
-                    <span className="w-2 h-2 rounded-full bg-[#FF6B00] animate-bounce" />
+                  <div className="surface-card px-4 py-3 flex items-center gap-2.5 text-[13px] font-medium text-[#737C72] dark:text-[#918D81]">
+                    <span className="w-2 h-2 rounded-full bg-[#94673C] animate-bounce" />
                     <span>
                       {isHinglish
                         ? 'PolicyPath soch raha hai... 🤔'
@@ -3276,7 +3523,7 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
             </div>
 
             {/* Bottom Input Bar with Voice (🎤) & Send (➤) */}
-            <div className="shrink-0 p-3.5 bg-[#FFFFFF] dark:bg-[#1A2332] border-t border-[#E5E7EB] dark:border-[#283548]">
+            <div className="shrink-0 p-3.5 bg-[#FBF8F1] dark:bg-[#183A37] border-t border-[#E4DDD0] dark:border-[#38534F]">
               <div className="max-w-2xl mx-auto flex items-center gap-2">
                 <input
                   ref={chatInputRef}
@@ -3285,7 +3532,7 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
                   onKeyDown={(e) => e.key === 'Enter' && sendChatMessage()}
                   placeholder={isListening ? 'Listening... speak now' : 'Type or speak your doubt...'}
                   disabled={loading}
-                  className="flex-1 bg-[#F9FAFB] dark:bg-[#0F1724] border border-[#E5E7EB] dark:border-[#283548] rounded-[12px] px-4 py-3 text-[15px] text-[#111827] dark:text-white focus:outline-none focus:border-[#FF6B00] placeholder-[#9CA3AF]"
+                  className="flex-1 bg-[#F2EEE4] dark:bg-[#102724] border border-[#E4DDD0] dark:border-[#38534F] rounded-[12px] px-4 py-3 text-[15px] text-[#1E302D] dark:text-white focus:outline-none focus:border-[#94673C] placeholder-[#918D81]"
                 />
                 <button
                   type="button"
@@ -3294,7 +3541,7 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
                   className={`w-11 h-11 rounded-[12px] border flex items-center justify-center text-lg transition ${
                     isListening
                       ? 'bg-[#EF4444] border-[#EF4444] text-white animate-pulse'
-                      : 'bg-[#F9FAFB] dark:bg-[#0F1724] border-[#E5E7EB] dark:border-[#283548] text-[#111827] dark:text-white hover:border-[#FF6B00]'
+                      : 'bg-[#F2EEE4] dark:bg-[#102724] border-[#E4DDD0] dark:border-[#38534F] text-[#1E302D] dark:text-white hover:border-[#94673C]'
                   }`}
                 >
                   🎤
@@ -3306,8 +3553,8 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
                   aria-label="Send message"
                   className={`w-11 h-11 rounded-[12px] flex items-center justify-center font-bold text-base transition ${
                     loading || !query.trim()
-                      ? 'bg-[#E5E7EB] dark:bg-[#283548] text-[#9CA3AF]'
-                      : 'bg-[#FF6B00] hover:bg-[#E66000] text-white'
+                      ? 'bg-[#E4DDD0] dark:bg-[#38534F] text-[#918D81]'
+                      : 'bg-[#94673C] hover:bg-[#79512E] text-white'
                   }`}
                 >
                   ➤
@@ -3320,11 +3567,11 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
 
       {/* HELP & FEEDBACK MODAL */}
       {showHelpModal && (
-        <div className="fixed inset-0 z-[70] bg-[#111827]/60 flex items-center justify-center p-4 animate-fade-in">
+        <div className="fixed inset-0 z-[70] bg-[#1E302D]/60 flex items-center justify-center p-4 animate-fade-in">
           <div className="surface-card-elevated w-full max-w-sm p-6 relative space-y-3">
             <button
               onClick={() => setShowHelpModal(false)}
-              className="absolute top-4 right-4 text-[#9CA3AF] hover:text-[#111827] dark:hover:text-white font-bold"
+              className="absolute top-4 right-4 text-[#918D81] hover:text-[#1E302D] dark:hover:text-white font-bold"
             >
               ✕
             </button>
@@ -3336,7 +3583,7 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
             </p>
             <button
               onClick={() => setShowHelpModal(false)}
-              className="w-full bg-[#1A2332] text-white font-semibold py-2.5 rounded-[12px] text-[14px]"
+              className="w-full bg-[#183A37] text-white font-semibold py-2.5 rounded-[12px] text-[14px]"
             >
               Got it 👍
             </button>
@@ -3347,7 +3594,7 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
       {/* ===================================================================== */}
       {/* BOTTOM NAVIGATION (Home | Learn | Practice | Progress)                */}
       {/* ===================================================================== */}
-      <nav className="fixed bottom-0 left-0 right-0 z-40 bg-[#FFFFFF] dark:bg-[#1A2332] border-t border-[#E5E7EB] dark:border-[#283548] px-2 py-2">
+      <nav aria-label="Primary navigation" className="mobile-nav fixed bottom-0 left-0 right-0 z-40 bg-[#FBF8F1] dark:bg-[#183A37] border-t border-[#E4DDD0] dark:border-[#38534F] px-2 py-2">
         <div className="max-w-lg mx-auto grid grid-cols-4 gap-1">
           {navTabs.map((tab) => {
             const isActive = activeTab === tab.id;
@@ -3357,14 +3604,14 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
                 onClick={() => handleTabChange(tab.id)}
                 className={`flex flex-col items-center justify-center py-1.5 px-2 rounded-[12px] transition-colors ${
                   isActive
-                    ? 'text-[#FF6B00]'
-                    : 'text-[#6B7280] dark:text-[#9CA3AF] hover:text-[#111827] dark:hover:text-white'
+                    ? 'text-[#94673C]'
+                    : 'text-[#737C72] dark:text-[#918D81] hover:text-[#1E302D] dark:hover:text-white'
                 }`}
               >
                 {isActive ? tab.filledIcon : tab.outlineIcon}
                 <span
                   className={`text-[12px] mt-1 leading-none ${
-                    isActive ? 'font-bold text-[#FF6B00]' : 'font-normal'
+                    isActive ? 'font-bold text-[#94673C]' : 'font-normal'
                   }`}
                 >
                   {tab.label}
