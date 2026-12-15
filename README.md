@@ -16,7 +16,8 @@ The dev server listens on `0.0.0.0:5000`. Create a production build with `npm ru
 From Home, aspirants can:
 
 - Set confirmed Prelims, Mains, and interview dates. The countdown is based on the user's local calendar; no unconfirmed exam dates are prefilled.
-- Select the subjects they are preparing for and set available study hours per day.
+- Select from Prelims GS, CSAT, Mains GS I–IV, Essay, qualifying language papers, core GS subjects, and the full UPSC optional-subject list.
+- Set available study hours per day and preferred morning, afternoon, and evening windows; the page breaks the workload into chosen blocks.
 - Take a subject-matched baseline diagnostic without signing in. Scores are used to order weak areas first and are saved in browser storage.
 - See a subject-by-subject syllabus breakdown and practice that subject from the roadmap.
 - Get a 7-day AI-generated plan based on selected subjects, study time, exam countdown, diagnostic results, and subsequent subject practice. Local priorities remain visible if the AI service is offline.
