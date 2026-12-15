@@ -1,5 +1,70 @@
 const normalizeText = (value) => String(value ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 
+export function findDiagnosticBankId(catalogSubjectName) {
+  const subject = normalizeText(catalogSubjectName);
+  const aliases = {
+    polity: ['polity', 'constitution'],
+    economy: ['economy', 'economics'],
+    geography: ['geography'],
+    history: ['history', 'art and culture', 'history and culture'],
+    environment: ['environment', 'ecology', 'biodiversity'],
+    science: ['science and technology', 'science tech', 'science', 'technology'],
+    'current-affairs': ['current affairs'],
+    csat: ['csat', 'civil services aptitude'],
+  };
+  for (const [bankId, phrases] of Object.entries(aliases)) {
+    if (phrases.some((phrase) => ` ${subject} `.includes(` ${normalizeText(phrase)} `))) return bankId;
+  }
+  return null;
+}
+
+export function buildCatalogDiagnostic(selectedSubjects, questionBank, limit = 20) {
+  const groups = selectedSubjects.map((subjectName) => {
+    const bankId = findDiagnosticBankId(subjectName);
+    const questions = bankId ? questionBank.filter((question) => question.subject === bankId) : [];
+    if (questions.length === 0) {
+      return [{
+        kind: 'self',
+        catalogSubject: subjectName,
+        prompt: `No question bank is configured for ${subjectName} yet. Rate your current confidence from 0 to 100. This self-rating is not an exam score.`,
+      }];
+    }
+    return questions.slice(0, 2).map((question) => ({
+      ...question,
+      kind: 'mcq',
+      bankSubject: bankId,
+      catalogSubject: subjectName,
+    }));
+  });
+  return [
+    ...groups.map((group) => group[0]).filter(Boolean),
+    ...groups.map((group) => group[1]).filter(Boolean),
+  ].slice(0, limit);
+}
+
+export function calculateUpscSubjectScores(items, answers) {
+  const grouped = {};
+  items.forEach((item, index) => {
+    const subject = item.catalogSubject;
+    if (item.kind === 'self') {
+      grouped[subject] = Math.max(0, Math.min(100, Math.round(Number(answers[index] ?? 50))));
+      return;
+    }
+    if (!grouped[subject]) grouped[subject] = { correct: 0, wrong: 0, total: 0 };
+    const response = answers[index];
+    grouped[subject].total += 1;
+    if (response === item.answer) grouped[subject].correct += 1;
+    else if (Number.isInteger(response) && response >= 0) grouped[subject].wrong += 1;
+  });
+  return Object.fromEntries(Object.entries(grouped).map(([subject, stats]) => {
+    if (typeof stats === 'number') return [subject, stats];
+    if (!stats.total) return [subject, 0];
+    const netMarks = stats.correct * 2 - stats.wrong * (2 / 3);
+    const maxMarks = stats.total * 2;
+    return [subject, Math.max(0, Math.min(100, Math.round((netMarks / maxMarks) * 100)))];
+  }));
+}
+
 export function normalizeExamPlan(rawPlan, defaults, subjectIds, windowIds) {
   const source = rawPlan && typeof rawPlan === 'object' && !Array.isArray(rawPlan) ? rawPlan : {};
   const validDate = (value) => {
@@ -9,7 +74,7 @@ export function normalizeExamPlan(rawPlan, defaults, subjectIds, windowIds) {
     return parsed.getFullYear() !== year || parsed.getMonth() !== month - 1 || parsed.getDate() !== day ? '' : value;
   };
   const subjects = Array.isArray(source.subjects)
-    ? [...new Set(source.subjects.filter((id) => subjectIds.includes(id)))]
+    ? [...new Set(source.subjects.filter((id) => typeof id === 'string' && (!subjectIds || subjectIds.includes(id))))]
     : [...defaults.subjects];
   const studyWindows = Array.isArray(source.studyWindows)
     ? [...new Set(source.studyWindows.filter((id) => windowIds.includes(id)))]
@@ -23,7 +88,7 @@ export function normalizeExamPlan(rawPlan, defaults, subjectIds, windowIds) {
     interviewDate: validDate(source.interviewDate),
     subjects,
     studyWindows,
-    hoursPerDay: Number.isFinite(hours) ? Math.min(12, Math.max(1, Math.round(hours))) : defaults.hoursPerDay,
+    hoursPerDay: Number.isFinite(hours) ? Math.min(15, Math.max(0.5, Math.round(hours * 2) / 2)) : defaults.hoursPerDay,
     optionalSubject: typeof source.optionalSubject === 'string' ? source.optionalSubject : '',
     customOptionalSubject: typeof source.customOptionalSubject === 'string' ? source.customOptionalSubject.slice(0, 80) : '',
   };
@@ -36,7 +101,8 @@ export function normalizeDiagnosticResult(rawResult, subjectIds) {
   if (!Number.isFinite(total) || total < 1 || !Number.isFinite(correct)) return null;
   const stats = {};
   if (rawResult.subjectStats && typeof rawResult.subjectStats === 'object' && !Array.isArray(rawResult.subjectStats)) {
-    for (const subjectId of subjectIds) {
+    const allowedSubjectIds = subjectIds || Object.keys(rawResult.subjectStats);
+    for (const subjectId of allowedSubjectIds) {
       const item = rawResult.subjectStats[subjectId];
       const itemTotal = Number(item?.total);
       const itemCorrect = Number(item?.correct);
@@ -45,17 +111,27 @@ export function normalizeDiagnosticResult(rawResult, subjectIds) {
       }
     }
   }
+  const rawScores = rawResult.scores && typeof rawResult.scores === 'object' && !Array.isArray(rawResult.scores) ? rawResult.scores : {};
+  const scoreKeys = subjectIds || [...new Set([...Object.keys(stats), ...Object.keys(rawScores)])];
+  const scores = {};
+  for (const subjectId of scoreKeys) {
+    const sourceScore = rawScores[subjectId] ?? (stats[subjectId]?.total ? (stats[subjectId].correct / stats[subjectId].total) * 100 : undefined);
+    const score = Number(sourceScore);
+    if (Number.isFinite(score)) scores[subjectId] = Math.max(0, Math.min(100, score));
+  }
   return {
     completedAt: typeof rawResult.completedAt === 'string' ? rawResult.completedAt : '',
     total,
     correct: Math.min(total, Math.max(0, correct)),
     subjectStats: stats,
+    scores,
   };
 }
 
 export function normalizeSubjectPerformance(rawPerformance, subjectIds) {
   if (!rawPerformance || typeof rawPerformance !== 'object' || Array.isArray(rawPerformance)) return {};
-  return subjectIds.reduce((result, subjectId) => {
+  const allowedSubjectIds = subjectIds || Object.keys(rawPerformance);
+  return allowedSubjectIds.reduce((result, subjectId) => {
     const item = rawPerformance[subjectId];
     const total = Number(item?.total);
     const correct = Number(item?.correct);
