@@ -4,6 +4,7 @@ import { supabase } from './supabaseClient';
 import { Auth } from '@supabase/auth-ui-react';
 import { ThemeSupa } from '@supabase/auth-ui-shared';
 import { motion, AnimatePresence } from 'framer-motion';
+import { buildDiagnosticQuestions, getCountdown, matchQuizSubject, normalizeDiagnosticResult, normalizeExamPlan, normalizeQuizQuestions, normalizeSubjectPerformance, parseQuizResponse, rankSubjects } from './studyPlan.js';
 
 const BACKEND_URL = import.meta.env.VITE_POLICY_PATH_API_URL || 'https://policy-path-ai-backend-1.onrender.com';
 
@@ -594,23 +595,6 @@ const readLocalJson = (key, fallback) => {
   }
 };
 
-const getCountdown = (dateString, now) => {
-  if (!dateString) return null;
-  const target = new Date(`${dateString}T00:00:00`);
-  if (Number.isNaN(target.getTime())) return null;
-  const targetDay = new Date(target.getFullYear(), target.getMonth(), target.getDate()).getTime();
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  if (targetDay < today) return { days: 0, hours: 0, minutes: 0, passed: true };
-  if (targetDay === today) return { days: 0, hours: 0, minutes: 0, passed: false };
-  const totalMinutes = Math.floor((target.getTime() - now.getTime()) / 60000);
-  return {
-    days: Math.floor(totalMinutes / 1440),
-    hours: Math.floor((totalMinutes % 1440) / 60),
-    minutes: totalMinutes % 60,
-    passed: false,
-  };
-};
-
 // --- 3. MAIN APP ---
 function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, toggleLanguage }) {
   const userStorageKey = session ? `pp_chat_history_${session.user.id}` : `pp_chat_history_guest`;
@@ -695,19 +679,24 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
   const diagnosticStorageKey = `pp_diagnostic_${session?.user?.id || 'guest'}`;
   const performanceStorageKey = `pp_subject_performance_${session?.user?.id || 'guest'}`;
   const aiRoadmapStorageKey = `pp_ai_roadmap_${session?.user?.id || 'guest'}`;
-  const [examPlan, setExamPlan] = useState(() => ({
-    ...DEFAULT_EXAM_PLAN,
-    ...readLocalJson(`pp_exam_plan_${session?.user?.id || 'guest'}`, {}),
-  }));
-  const [diagnosticResult, setDiagnosticResult] = useState(() =>
-    readLocalJson(`pp_diagnostic_${session?.user?.id || 'guest'}`, null)
-  );
-  const [subjectPerformance, setSubjectPerformance] = useState(() =>
-    readLocalJson(`pp_subject_performance_${session?.user?.id || 'guest'}`, {})
-  );
-  const [aiRoadmap, setAiRoadmap] = useState(() =>
-    readLocalJson(`pp_ai_roadmap_${session?.user?.id || 'guest'}`, '')
-  );
+  const [examPlan, setExamPlan] = useState(() => normalizeExamPlan(
+    readLocalJson(`pp_exam_plan_${session?.user?.id || 'guest'}`, {}),
+    DEFAULT_EXAM_PLAN,
+    EXAM_SUBJECTS.map((subject) => subject.id),
+    STUDY_WINDOWS.map((window) => window.id)
+  ));
+  const [diagnosticResult, setDiagnosticResult] = useState(() => normalizeDiagnosticResult(
+    readLocalJson(`pp_diagnostic_${session?.user?.id || 'guest'}`, null),
+    EXAM_SUBJECTS.map((subject) => subject.id)
+  ));
+  const [subjectPerformance, setSubjectPerformance] = useState(() => normalizeSubjectPerformance(
+    readLocalJson(`pp_subject_performance_${session?.user?.id || 'guest'}`, {}),
+    EXAM_SUBJECTS.map((subject) => subject.id)
+  ));
+  const [aiRoadmap, setAiRoadmap] = useState(() => {
+    const savedRoadmap = readLocalJson(`pp_ai_roadmap_${session?.user?.id || 'guest'}`, '');
+    return typeof savedRoadmap === 'string' ? savedRoadmap : '';
+  });
   const [isRoadmapLoading, setIsRoadmapLoading] = useState(false);
   const [isEditingExamPlan, setIsEditingExamPlan] = useState(false);
   const [diagnosticOpen, setDiagnosticOpen] = useState(false);
@@ -715,13 +704,7 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
   const [diagnosticIndex, setDiagnosticIndex] = useState(0);
   const [diagnosticAnswers, setDiagnosticAnswers] = useState([]);
   const [countdownNow, setCountdownNow] = useState(() => new Date());
-  const diagnosticQuestionsBySubject = (examPlan.subjects || []).map((subjectId) =>
-    DIAGNOSTIC_QUESTIONS.filter((question) => question.subject === subjectId)
-  );
-  const diagnosticQuestions = [
-    ...diagnosticQuestionsBySubject.map((questions) => questions[0]).filter(Boolean),
-    ...diagnosticQuestionsBySubject.map((questions) => questions[1]).filter(Boolean),
-  ].slice(0, 20);
+  const diagnosticQuestions = buildDiagnosticQuestions(DIAGNOSTIC_QUESTIONS, examPlan.subjects || [], 20);
 
   useEffect(() => {
     try {
@@ -850,9 +833,8 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
     const saved = readLocalJson(userStorageKey, []);
     if (!Array.isArray(saved)) return [];
     return saved.filter(
-      (m) =>
-        m.text !==
-        "Welcome. I am ready to guide you through the Constitution. Ask me anything to start."
+      (message) => message && typeof message.text === 'string' &&
+        message.text !== 'Welcome. I am ready to guide you through the Constitution. Ask me anything to start.'
     );
   });
   const [query, setQuery] = useState("");
@@ -871,6 +853,39 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
 
   const messagesEndRef = useRef(null);
   const chatInputRef = useRef(null);
+  const diagnosticDialogRef = useRef(null);
+
+  useEffect(() => {
+    if (!diagnosticOpen) return undefined;
+    const previouslyFocused = document.activeElement;
+    const handleDialogKey = (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setDiagnosticOpen(false);
+        return;
+      }
+      if (event.key !== 'Tab') return;
+      const focusable = diagnosticDialogRef.current?.querySelectorAll(
+        'button:not(:disabled), input:not(:disabled), select:not(:disabled), [tabindex]:not([tabindex="-1"])'
+      );
+      if (!focusable?.length) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    window.addEventListener('keydown', handleDialogKey);
+    requestAnimationFrame(() => diagnosticDialogRef.current?.focus());
+    return () => {
+      window.removeEventListener('keydown', handleDialogKey);
+      if (previouslyFocused instanceof HTMLElement && previouslyFocused.isConnected) previouslyFocused.focus();
+    };
+  }, [diagnosticOpen]);
 
   // Derived User Display Info
   const displayName =
@@ -1223,15 +1238,14 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
       if (!res.ok) throw new Error(`Server error: ${res.status}`);
 
       const data = await res.json();
-      const jsonStr = data.answer.replace(/```json|```/g, '').trim();
-      const parsed = JSON.parse(jsonStr);
-      const questionsList = Array.isArray(parsed) ? parsed : parsed.questions;
+      const parsed = parseQuizResponse(data.answer ?? data);
+      const questionsList = normalizeQuizQuestions(parsed, 10);
 
-      if (!questionsList || questionsList.length === 0) {
-        throw new Error('No questions returned');
+      if (questionsList.length === 0) {
+        throw new Error('The quiz response did not contain valid questions and answer keys');
       }
 
-      setQuiz(questionsList.slice(0, 10));
+      setQuiz(questionsList);
       setScore(0);
       setCurrentQIndex(0);
       setSelectedOption(null);
@@ -1291,11 +1305,7 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
       console.error('SWOT reflection skipped');
     }
 
-    const normalizedQuizTitle = (quizTitle || '').toLowerCase();
-    const matchedSubject = EXAM_SUBJECTS.find((subject) =>
-      normalizedQuizTitle.includes(subject.id) ||
-      normalizedQuizTitle.includes(subject.label.split(' ').at(-1).toLowerCase())
-    );
+    const matchedSubject = matchQuizSubject(quizTitle, EXAM_SUBJECTS);
     if (matchedSubject && quiz.length > 0) {
       const prior = subjectPerformance[matchedSubject.id] || { correct: 0, total: 0, attempts: 0 };
       const nextPerformance = {
@@ -1355,14 +1365,7 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
     if (baseline?.total > 0) return Math.round((baseline.correct / baseline.total) * 100);
     return null;
   };
-  const roadmapSubjects = [...selectedExamSubjects].sort((a, b) => {
-    const scoreA = getSubjectAccuracy(a.id);
-    const scoreB = getSubjectAccuracy(b.id);
-    if (scoreA === null && scoreB === null) return 0;
-    if (scoreA === null) return 1;
-    if (scoreB === null) return -1;
-    return scoreA - scoreB;
-  });
+  const roadmapSubjects = rankSubjects(selectedExamSubjects, getSubjectAccuracy);
   const weakestSubject = roadmapSubjects.find((subject) => getSubjectAccuracy(subject.id) !== null) || roadmapSubjects[0];
   const examMilestones = [
     { id: 'prelimsDate', label: 'Prelims', icon: '🎯', date: examPlan.prelimsDate },
@@ -3011,6 +3014,8 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             className="fixed inset-0 z-[80] flex items-center justify-center bg-[#111827]/65 p-3 sm:p-5"
+            ref={diagnosticDialogRef}
+            tabIndex={-1}
             role="dialog"
             aria-modal="true"
             aria-labelledby="diagnostic-title"
@@ -3066,7 +3071,11 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
                     <div className="h-full rounded-full bg-[#FF6B00] transition-all" style={{ width: `${((diagnosticIndex + 1) / diagnosticQuestions.length) * 100}%` }} />
                   </div>
                   <div className="mt-5 rounded-[12px] border border-[#E5E7EB] dark:border-[#283548] p-4">
-                    <div className="text-[10px] font-bold uppercase tracking-[0.1em] text-[#FF6B00]">{EXAM_SUBJECTS.find((subject) => subject.id === diagnosticQuestions[diagnosticIndex]?.subject)?.label}</div>
+                    <div className="text-[10px] font-bold uppercase tracking-[0.1em] text-[#FF6B00]">
+                      {diagnosticQuestions[diagnosticIndex]?.subject === 'optional' && selectedOptionalSubject
+                        ? `Mains Optional · ${selectedOptionalSubject}`
+                        : EXAM_SUBJECTS.find((subject) => subject.id === diagnosticQuestions[diagnosticIndex]?.subject)?.label}
+                    </div>
                     <h3 className="mt-2 text-[16px] font-semibold leading-relaxed text-[#111827] dark:text-white">{diagnosticQuestions[diagnosticIndex]?.prompt}</h3>
                     <div className="mt-4 space-y-2" role="radiogroup" aria-label="Answer choices">
                       {diagnosticQuestions[diagnosticIndex]?.options.map((option, optionIndex) => {

@@ -9,7 +9,7 @@ npm ci
 npm run dev
 ```
 
-The dev server listens on `0.0.0.0:5000`. Create a production build with `npm run build`.
+The dev server listens on `0.0.0.0:5000`. Create a production build with `npm run build` and run the study-plan unit tests with `npm test`.
 
 ## Personalized UPSC plan
 
