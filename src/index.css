@@ -329,16 +329,18 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   gap: clamp(12px, 2.4vh, 24px);
   overflow-x: hidden;
   overflow-y: auto;
+  overscroll-behavior-y: contain;
+  -webkit-overflow-scrolling: touch;
   padding: max(14px, env(safe-area-inset-top)) 18px max(20px, env(safe-area-inset-bottom));
   background: radial-gradient(ellipse at 8% 4%, rgba(215, 190, 148, .3), transparent 34%), radial-gradient(ellipse at 95% 92%, rgba(161, 195, 156, .2), transparent 32%), var(--bg-page);
 }
-.landing-topbar { display: flex; width: min(100%, 1080px); min-height: 46px; align-items: center; justify-content: space-between; gap: 14px; }
+.landing-topbar { display: flex; width: min(100%, 1080px); min-height: 46px; flex: 0 0 auto; align-items: center; justify-content: space-between; gap: 14px; }
 .landing-brand { display: inline-flex; align-items: center; gap: 9px; color: var(--text-heading); font-family: var(--font-editorial); font-size: 20px; font-weight: 750; letter-spacing: -.04em; text-decoration: none; }
 .landing-brand .brand-mark { width: 32px; height: 32px; }
 .landing-controls { display: flex; align-items: center; gap: 8px; }
 .landing-control { display: inline-flex; min-height: 38px; align-items: center; justify-content: center; gap: 6px; padding: 0 11px; border: 1px solid var(--border-card); border-radius: 999px; background: var(--bg-card); color: var(--text-heading); cursor: pointer; font-size: 12px; font-weight: 650; box-shadow: var(--shadow-elevation-1); transition: transform .18s ease, border-color .18s ease; }
 .landing-control:hover { transform: translateY(-1px); border-color: var(--brand); }
-.landing-card { position: relative; display: grid; width: min(100%, 1080px); grid-template-columns: minmax(0, 1.03fr) minmax(360px, .97fr); overflow: hidden; border: 1px solid var(--border-card); border-radius: 28px; background: var(--landing-paper); box-shadow: 0 24px 70px rgba(31, 48, 40, .15), 0 4px 14px rgba(31, 48, 40, .06); }
+.landing-card { position: relative; display: grid; width: min(100%, 1080px); flex: 0 0 auto; grid-template-columns: minmax(0, 1.03fr) minmax(360px, .97fr); overflow: hidden; border: 1px solid var(--border-card); border-radius: 28px; background: var(--landing-paper); box-shadow: 0 24px 70px rgba(31, 48, 40, .15), 0 4px 14px rgba(31, 48, 40, .06); }
 .landing-story { position: relative; isolation: isolate; display: flex; min-width: 0; flex-direction: column; justify-content: center; overflow: hidden; padding: clamp(30px, 5vw, 60px); background: radial-gradient(circle at 3% 6%, rgba(224, 193, 142, .2), transparent 38%), linear-gradient(145deg, #1B443D 0%, #153832 62%, #17342F 100%); color: #FBF8F1; }
 .landing-story::before { position: absolute; z-index: -1; right: -99px; bottom: -122px; width: 330px; height: 330px; border: 1px solid rgba(232, 204, 161, .16); border-radius: 50%; box-shadow: 0 0 0 25px rgba(232, 204, 161, .035), 0 0 0 52px rgba(232, 204, 161, .03), 0 0 0 84px rgba(232, 204, 161, .025); content: ''; }
 .landing-eyebrow, .landing-auth-kicker { display: flex; align-items: center; gap: 8px; color: #D8BB8D; font-size: 9px; font-weight: 800; letter-spacing: .16em; line-height: 1.3; }
@@ -383,7 +385,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .landing-guest-button:hover { transform: translateY(-2px); box-shadow: 0 6px 0 #0C2824, 0 12px 24px rgba(24, 58, 55, .2), inset 0 1px rgba(255, 255, 255, .16); filter: brightness(1.08); }
 .landing-guest-button:active { transform: translateY(2px); box-shadow: 0 2px 0 #0C2824, 0 4px 10px rgba(24, 58, 55, .15); }
 .landing-guest-note { margin: 9px 0 0; color: var(--text-caption); font-size: 10px; line-height: 1.45; text-align: center; }
-.landing-footer { color: var(--text-caption); font-size: 10px; letter-spacing: .04em; text-align: center; }
+.landing-footer { flex: 0 0 auto; color: var(--text-caption); font-size: 10px; letter-spacing: .04em; text-align: center; }
 .landing-footer span { margin: 0 5px; color: var(--brand); }
 html.dark .landing-shell { --landing-paper: #183A37; --landing-ink: #F4F0E7; }
 html.dark .landing-card { border-color: #35524D; }
@@ -395,7 +397,7 @@ html.dark .landing-guest-button { border-color: #5F856E; background: linear-grad
   .landing-brand .brand-mark { width: 29px; height: 29px; }
   .landing-controls { gap: 6px; }
   .landing-control { min-height: 35px; padding-inline: 9px; font-size: 11px; }
-  .landing-card { grid-template-columns: minmax(0, 1fr); border-radius: 22px; }
+  .landing-card { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto; border-radius: 22px; }
   .landing-story { padding: 24px 22px 20px; }
   .landing-title { max-width: 510px; margin-top: 11px; font-size: clamp(31px, 8vw, 40px); }
   .landing-description { max-width: 520px; margin-top: 9px; font-size: 12px; line-height: 1.55; }
