@@ -367,6 +367,42 @@ export default function App() {
           buttonBorderRadius: '12px',
           inputBorderRadius: '12px',
         },
+        space: {
+          spaceSmall: '5px',
+          spaceMedium: '9px',
+          spaceLarge: '16px',
+          labelBottomMargin: '5px',
+          anchorBottomMargin: '2px',
+          emailInputSpacing: '9px',
+          socialAuthSpacing: '10px',
+          buttonPadding: '12px 16px',
+          inputPadding: '12px 16px',
+        },
+      },
+    },
+  };
+
+  const authLocalization = {
+    variables: {
+      sign_in: {
+        email_label: 'Email address',
+        password_label: 'Password',
+        email_input_placeholder: 'you@example.com',
+        password_input_placeholder: 'Your password',
+        button_label: 'Sign in & continue',
+        loading_button_label: 'Getting your study space ready…',
+        social_provider_text: 'Continue with {{provider}}',
+        link_text: 'New to PolicyPath? Create your free account',
+      },
+      sign_up: {
+        email_label: 'Email address',
+        password_label: 'Create a password',
+        email_input_placeholder: 'you@example.com',
+        password_input_placeholder: 'At least 6 characters',
+        button_label: 'Create my free account',
+        loading_button_label: 'Creating your account…',
+        social_provider_text: 'Continue with {{provider}}',
+        link_text: 'Already have an account? Sign in',
       },
     },
   };
@@ -378,58 +414,88 @@ export default function App() {
   // EXPLICIT LANDING PAGE (Default Warm English + Optional Hinglish)
   if (!session && !isGuestMode) {
     return (
-      <div className="h-[100dvh] w-screen flex flex-col items-center justify-center bg-[#F2EEE4] dark:bg-[#102724] overflow-y-auto px-4 py-8 relative">
-        <div className="fixed top-5 right-5 z-20 flex items-center gap-2">
-          <button
-            onClick={() => setLanguage((l) => (l === 'EN' ? 'Hinglish' : 'EN'))}
-            aria-label="Toggle language"
-            className="surface-card px-3 py-2 text-[12px] font-semibold text-[#94673C] hover:border-[#94673C] transition"
-          >
-            🌐 {language}
-          </button>
-          <button
-            onClick={() => setIsDarkMode((d) => !d)}
-            aria-label="Toggle dark mode"
-            className="surface-card px-3 py-2 text-[12px] font-medium text-[#1E302D] dark:text-white flex items-center gap-1.5 hover:border-[#94673C] transition"
-          >
-            <span>{isDarkMode ? '☀️' : '🌙'}</span>
-            <span>{isDarkMode ? 'Light' : 'Dark'}</span>
-          </button>
-        </div>
-
-        <div className="surface-card-elevated w-full max-w-md p-8 sm:p-10 animate-fade-in relative z-10">
-          <div className="text-center mb-7">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-[12px] bg-[#94673C]/10 text-[#94673C] text-[12px] font-medium mb-3">
-              Your free AI mentor for UPSC
-            </div>
-            <h1 className="type-h1 mb-2">PolicyPath</h1>
-            <p className="type-body text-[#1E302D] dark:text-[#F2EEE4] font-medium">
-              {language === 'Hinglish'
-                ? 'Lakhs aspirants ke saath aap bhi UPSC ki tayyari karo — bilkul free'
-                : 'Start your UPSC preparation today — 100% free'}
-            </p>
+      <div className="landing-shell">
+        <header className="landing-topbar">
+          <a className="landing-brand" href="#top" aria-label="PolicyPath home">
+            <span className="brand-mark" aria-hidden="true">✦</span>
+            <span>PolicyPath</span>
+          </a>
+          <div className="landing-controls">
+            <button
+              onClick={() => setLanguage((l) => (l === 'EN' ? 'Hinglish' : 'EN'))}
+              aria-label="Toggle language"
+              className="landing-control"
+            >
+              <span aria-hidden="true">🌐</span> {language}
+            </button>
+            <button
+              onClick={() => setIsDarkMode((d) => !d)}
+              aria-label="Toggle dark mode"
+              className="landing-control"
+            >
+              <span aria-hidden="true">{isDarkMode ? '☀️' : '🌙'}</span>
+              {isDarkMode ? 'Light' : 'Dark'}
+            </button>
           </div>
+        </header>
 
-          <Auth
-            supabaseClient={supabase}
-            appearance={authAppearance}
-            theme={isDarkMode ? 'dark' : 'light'}
-            providers={['google']}
-          />
+        <main id="top" className="landing-card animate-fade-in">
+          <section className="landing-story" aria-labelledby="landing-title">
+            <div className="landing-eyebrow"><span className="landing-eyebrow-dot" /> YOUR FREE UPSC STUDY COMPANION</div>
+            <h1 id="landing-title" className="landing-title">
+              {language === 'Hinglish' ? 'Aaj ka ek smart step. Kal ke sapne ke aur kareeb.' : 'One smart move today. One step closer to service.'}
+            </h1>
+            <p className="landing-description">
+              {language === 'Hinglish'
+                ? 'Apna target chunein, ek quick baseline lein, aur apni consistency ko roz mazboot banayein.'
+                : 'Choose your target, take a quick baseline, and turn steady practice into real momentum.'}
+            </p>
 
-          <div className="mt-6 flex flex-col items-center gap-3">
-            <div className="type-caption">— Or —</div>
+            <div className="landing-quest-card" aria-label="Your study journey: choose a goal, take a diagnostic, build your streak">
+              <div className="landing-quest-heading">
+                <span className="landing-quest-mark" aria-hidden="true">✦</span>
+                <span className="landing-quest-kicker">YOUR FIRST QUEST</span>
+                <span className="landing-quest-spark" aria-hidden="true">✧</span>
+              </div>
+              <div className="landing-quest-title">Start with one focused win</div>
+              <div className="landing-quest-path" aria-hidden="true">
+                <div className="landing-quest-stop is-current"><span>01</span><b>Set a goal</b></div>
+                <span className="landing-quest-connector" />
+                <div className="landing-quest-stop"><span>02</span><b>Check your base</b></div>
+                <span className="landing-quest-connector" />
+                <div className="landing-quest-stop"><span>03</span><b>Build a streak</b></div>
+              </div>
+              <div className="landing-quest-foot"><span>Small steps. Serious progress.</span><span aria-hidden="true">↗</span></div>
+            </div>
+            <div className="landing-streak-note"><span aria-hidden="true">🔥</span> Every great run begins with day one.</div>
+            <div className="landing-orbit-art" aria-hidden="true"><i /><i /><i /><span>✦</span></div>
+          </section>
+
+          <section className="landing-auth" aria-label="Create an account or sign in">
+            <div className="landing-auth-heading">
+              <span className="landing-auth-kicker">READY WHEN YOU ARE</span>
+              <h2>Make your next move.</h2>
+              <p>Pick up the pace—your preparation starts here.</p>
+            </div>
+            <Auth
+              supabaseClient={supabase}
+              appearance={authAppearance}
+              theme={isDarkMode ? 'dark' : 'light'}
+              providers={['google']}
+              localization={authLocalization}
+            />
+
+            <div className="landing-guest-divider"><span>OR TAKE A LOOK AROUND</span></div>
             <button
               onClick={() => setIsGuestMode(true)}
-              className="w-full bg-[#183A37] hover:bg-[#224641] text-white font-semibold py-3 rounded-[12px] transition-colors shadow-sm text-[15px]"
+              className="landing-guest-button"
             >
-              Continue as guest
+              Explore as a guest <span aria-hidden="true">→</span>
             </button>
-            <p className="type-caption text-center mt-1">
-              You can chat as a guest, or sign in to save your progress.
-            </p>
-          </div>
-        </div>
+            <p className="landing-guest-note">Your progress stays on this device until you create an account.</p>
+          </section>
+        </main>
+        <footer className="landing-footer">A clear path. A stronger you. <span>✦</span> Free to begin.</footer>
       </div>
     );
   }
