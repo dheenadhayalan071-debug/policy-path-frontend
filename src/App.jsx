@@ -5,7 +5,7 @@ import { Auth } from '@supabase/auth-ui-react';
 import { ThemeSupa } from '@supabase/auth-ui-shared';
 import { motion, AnimatePresence } from 'framer-motion';
 import { buildCatalogDiagnostic, calculateUpscSubjectScores, findDiagnosticBankId, matchQuizSubject, normalizeDiagnosticResult, normalizeExamPlan, normalizeQuizQuestions, normalizeSubjectPerformance, parseQuizResponse, rankSubjects } from './studyPlan.js';
-import { buildStudyPayload, fetchCountdowns, fetchExamCatalog, refreshRoadmap, submitDiagnostic } from './studyApi.js';
+import { buildStudyPayload, fetchCountdowns, fetchExamCatalog, normalizeExamCatalog, refreshRoadmap, submitDiagnostic } from './studyApi.js';
 
 const BACKEND_URL = import.meta.env.VITE_POLICY_PATH_API_URL || 'https://policy-path-ai-backend-1.onrender.com';
 const STUDY_API_URL = import.meta.env.VITE_STUDY_API_URL || BACKEND_URL;
@@ -554,6 +554,45 @@ const readLocalJson = (key, fallback) => {
   }
 };
 
+const readCachedExamCatalog = () => {
+  const cached = readLocalJson('pp_exam_catalog_cache_v1', null);
+  if (!cached) return null;
+  try {
+    return { ...normalizeExamCatalog(cached), source: 'cache' };
+  } catch {
+    return null;
+  }
+};
+
+const OFFLINE_EXAM_CATALOG = {
+  examName: 'UPSC Civil Services Examination',
+  source: 'offline',
+  stages: [
+    { name: 'Prelims', subjects: [
+      { name: 'Indian Polity', stage: 'Prelims' },
+      { name: 'Economy', stage: 'Prelims' },
+      { name: 'Geography', stage: 'Prelims' },
+      { name: 'History & Culture', stage: 'Prelims' },
+      { name: 'Environment', stage: 'Prelims' },
+      { name: 'Science & Technology', stage: 'Prelims' },
+      { name: 'Current Affairs', stage: 'Prelims' },
+      { name: 'Prelims CSAT · GS Paper II', stage: 'Prelims' },
+    ] },
+  ],
+  subjects: [
+    { name: 'Indian Polity', stage: 'Prelims' },
+    { name: 'Economy', stage: 'Prelims' },
+    { name: 'Geography', stage: 'Prelims' },
+    { name: 'History & Culture', stage: 'Prelims' },
+    { name: 'Environment', stage: 'Prelims' },
+    { name: 'Science & Technology', stage: 'Prelims' },
+    { name: 'Current Affairs', stage: 'Prelims' },
+    { name: 'Prelims CSAT · GS Paper II', stage: 'Prelims' },
+  ],
+  starterFlow: { selected_subjects: ['Indian Polity', 'Economy', 'Geography'] },
+  starterSubjects: ['Indian Polity', 'Economy', 'Geography'],
+};
+
 // --- 3. MAIN APP ---
 function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, toggleLanguage }) {
   const userStorageKey = session ? `pp_chat_history_${session.user.id}` : `pp_chat_history_guest`;
@@ -655,12 +694,21 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
   const diagnosticDraftStorageKey = `pp_diagnostic_draft_${session?.user?.id || 'guest'}`;
   const performanceStorageKey = `pp_subject_performance_${session?.user?.id || 'guest'}`;
   const roadmapStorageKey = `pp_api_roadmap_${session?.user?.id || 'guest'}`;
-  const [examPlan, setExamPlan] = useState(() => normalizeExamPlan(
-    readLocalJson(`pp_exam_plan_${session?.user?.id || 'guest'}`, {}),
-    DEFAULT_EXAM_PLAN,
-    null,
-    STUDY_WINDOWS.map((window) => window.id)
-  ));
+  const [examPlan, setExamPlan] = useState(() => {
+    const catalog = readCachedExamCatalog() || OFFLINE_EXAM_CATALOG;
+    const savedPlan = normalizeExamPlan(
+      readLocalJson(`pp_exam_plan_${session?.user?.id || 'guest'}`, {}),
+      DEFAULT_EXAM_PLAN,
+      null,
+      STUDY_WINDOWS.map((window) => window.id)
+    );
+    const allowedNames = new Set(catalog.subjects.map((subject) => subject.name));
+    const savedSubjects = savedPlan.subjects.filter((name) => allowedNames.has(name));
+    const starterSubjects = catalog.starterSubjects.length
+      ? catalog.starterSubjects
+      : catalog.subjects.slice(0, 3).map((subject) => subject.name);
+    return { ...savedPlan, subjects: (savedSubjects.length ? savedSubjects : starterSubjects).slice(0, 20) };
+  });
   const [diagnosticResult, setDiagnosticResult] = useState(() => normalizeDiagnosticResult(
     readLocalJson(`pp_diagnostic_${session?.user?.id || 'guest'}`, null),
     null
@@ -675,9 +723,11 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
   const [hasPendingCheckIn, setHasPendingCheckIn] = useState(false);
   const [planUpdateNotice, setPlanUpdateNotice] = useState('');
   const [isEditingExamPlan, setIsEditingExamPlan] = useState(false);
-  const [examCatalog, setExamCatalog] = useState(null);
+  const [examCatalog, setExamCatalog] = useState(() => readCachedExamCatalog() || OFFLINE_EXAM_CATALOG);
   const [catalogLoading, setCatalogLoading] = useState(true);
-  const [catalogError, setCatalogError] = useState('');
+  const [catalogError, setCatalogError] = useState(() => readCachedExamCatalog()
+    ? ''
+    : 'Connecting to the live catalog. A local-only starter diagnostic is ready meanwhile.');
   const [roadmapResponse, setRoadmapResponse] = useState(() => readLocalJson(`pp_api_roadmap_${session?.user?.id || 'guest'}`, null));
   const [countdownResponse, setCountdownResponse] = useState(null);
   const [countdownLoading, setCountdownLoading] = useState(false);
@@ -689,13 +739,17 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
   const [diagnosticFinished, setDiagnosticFinished] = useState(false);
   const [diagnosticIndex, setDiagnosticIndex] = useState(0);
   const [diagnosticAnswers, setDiagnosticAnswers] = useState([]);
+  const [activeDiagnosticQuestions, setActiveDiagnosticQuestions] = useState(null);
+  const [activeDiagnosticSubjects, setActiveDiagnosticSubjects] = useState(null);
+  const [activeDiagnosticCatalogSource, setActiveDiagnosticCatalogSource] = useState(null);
   const catalogSubjects = examCatalog?.subjects || [];
   const catalogSubjectNames = catalogSubjects.map((subject) => subject.name);
-  const diagnosticQuestions = buildCatalogDiagnostic(
+  const generatedDiagnosticQuestions = buildCatalogDiagnostic(
     (examPlan.subjects || []).filter((subject) => catalogSubjectNames.includes(subject)),
     DIAGNOSTIC_QUESTIONS,
     20
   );
+  const diagnosticQuestions = activeDiagnosticQuestions || generatedDiagnosticQuestions;
 
   useEffect(() => {
     try {
@@ -718,7 +772,7 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
     if (!diagnosticOpen || diagnosticFinished || diagnosticAnswers.length === 0) return;
     try {
       localStorage.setItem(diagnosticDraftStorageKey, JSON.stringify({
-        subjects: examPlan.subjects,
+        subjects: activeDiagnosticSubjects || examPlan.subjects,
         answers: diagnosticAnswers,
         index: diagnosticIndex,
         updatedAt: new Date().toISOString(),
@@ -747,18 +801,37 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
 
   const loadExamCatalog = async () => {
     setCatalogLoading(true);
-    setCatalogError('');
+    setCatalogError(examCatalog?.source === 'offline'
+      ? 'Connecting to the live catalog. Your starter diagnostic is available offline.'
+      : '');
     try {
       const catalog = await fetchExamCatalog(STUDY_API_URL);
-      setExamCatalog(catalog);
+      try { localStorage.setItem('pp_exam_catalog_cache_v1', JSON.stringify(catalog)); } catch {}
+      const liveCatalog = { ...catalog, source: 'live' };
+      setExamCatalog(liveCatalog);
       const allowedNames = new Set(catalog.subjects.map((subject) => subject.name));
       setExamPlan((previous) => {
         const savedSubjects = previous.subjects.filter((name) => allowedNames.has(name)).slice(0, 20);
-        const subjects = savedSubjects.length ? savedSubjects : catalog.starterSubjects.slice(0, 20);
-        return { ...previous, subjects };
+        const starters = catalog.starterSubjects.length
+          ? catalog.starterSubjects
+          : catalog.subjects.slice(0, 3).map((subject) => subject.name);
+        return { ...previous, subjects: (savedSubjects.length ? savedSubjects : starters).slice(0, 20) };
       });
     } catch (error) {
-      setCatalogError(error.message || 'Could not load the UPSC subject catalog.');
+      const cachedCatalog = readCachedExamCatalog();
+      const fallbackCatalog = cachedCatalog || OFFLINE_EXAM_CATALOG;
+      setExamCatalog(fallbackCatalog);
+      setCatalogError(cachedCatalog
+        ? 'Live catalog is unavailable. You can continue from the saved catalog; retry to check for updates.'
+        : 'Live catalog is unavailable. Your offline diagnostic will save results on this device until the catalog reconnects.');
+      const allowedNames = new Set(fallbackCatalog.subjects.map((subject) => subject.name));
+      setExamPlan((previous) => {
+        const savedSubjects = previous.subjects.filter((name) => allowedNames.has(name)).slice(0, 20);
+        const starters = fallbackCatalog.starterSubjects.length
+          ? fallbackCatalog.starterSubjects
+          : fallbackCatalog.subjects.slice(0, 3).map((subject) => subject.name);
+        return { ...previous, subjects: (savedSubjects.length ? savedSubjects : starters).slice(0, 20) };
+      });
     } finally {
       setCatalogLoading(false);
     }
@@ -803,14 +876,17 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
   }, [examPlan.prelimsDate, examPlan.mainsDate, examPlan.interviewDate]);
 
   const startDiagnostic = () => {
+    const questions = generatedDiagnosticQuestions;
+    const selectedSubjects = [...new Set(questions.map((question) => question.catalogSubject))];
     const draft = readLocalJson(diagnosticDraftStorageKey, null);
     const canResume = draft && Array.isArray(draft.answers) &&
-      JSON.stringify(draft.subjects) === JSON.stringify(examPlan.subjects) &&
-      draft.answers.length === diagnosticQuestions.length;
-    setDiagnosticAnswers(canResume
-      ? draft.answers
-      : diagnosticQuestions.map(() => null));
-    setDiagnosticIndex(canResume ? Math.min(diagnosticQuestions.length - 1, Math.max(0, Number(draft.index) || 0)) : 0);
+      JSON.stringify(draft.subjects) === JSON.stringify(selectedSubjects) &&
+      draft.answers.length === questions.length;
+    setActiveDiagnosticQuestions(questions);
+    setActiveDiagnosticSubjects(selectedSubjects);
+    setActiveDiagnosticCatalogSource(examCatalog?.source || 'offline');
+    setDiagnosticAnswers(canResume ? draft.answers : questions.map(() => null));
+    setDiagnosticIndex(canResume ? Math.min(questions.length - 1, Math.max(0, Number(draft.index) || 0)) : 0);
     setDiagnosticFinished(false);
     setDiagnosticOpen(true);
   };
@@ -819,7 +895,7 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
     try {
       if (!diagnosticFinished && diagnosticAnswers.length) {
         localStorage.setItem(diagnosticDraftStorageKey, JSON.stringify({
-          subjects: examPlan.subjects,
+          subjects: activeDiagnosticSubjects || examPlan.subjects,
           answers: diagnosticAnswers,
           index: diagnosticIndex,
           updatedAt: new Date().toISOString(),
@@ -829,10 +905,13 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
       console.warn('Diagnostic draft could not be saved locally:', error);
     }
     setDiagnosticOpen(false);
+    setActiveDiagnosticQuestions(null);
+    setActiveDiagnosticSubjects(null);
+    setActiveDiagnosticCatalogSource(null);
   };
 
-  const makeStudyPayload = (scores) => buildStudyPayload({
-    selectedSubjects: examPlan.subjects.filter((subject) => catalogSubjectNames.includes(subject)),
+  const makeStudyPayload = (scores, selectedSubjects = examPlan.subjects) => buildStudyPayload({
+    selectedSubjects: selectedSubjects.filter((subject) => catalogSubjectNames.includes(subject)),
     scores,
     dailyStudyMinutes: Math.round(Number(examPlan.hoursPerDay || 4) * 60),
     targetDates: {
@@ -842,9 +921,13 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
     },
   });
 
-  const requestStudyRoadmap = async (scores, mode = 'roadmap') => {
+  const requestStudyRoadmap = async (scores, mode = 'roadmap', catalogSource = examCatalog?.source, selectedSubjects = examPlan.subjects) => {
     if (!examCatalog || examPlan.subjects.length === 0) {
-      setStudyApiError('Load the exam catalog and choose at least one subject before submitting.');
+      setStudyApiError('Choose at least one catalog subject before submitting.');
+      return;
+    }
+    if (catalogSource === 'offline') {
+      setStudyApiError('Your diagnostic is saved on this device. The offline starter catalog is not sent to the API; reconnect and retry the live catalog before syncing scores.');
       return;
     }
     setIsRoadmapLoading(true);
@@ -852,7 +935,7 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
     setLastStudyRequestMode(mode);
     setStudyApiError('');
     try {
-      const payload = makeStudyPayload(scores);
+      const payload = makeStudyPayload(scores, selectedSubjects);
       const response = mode === 'diagnostic'
         ? await submitDiagnostic(STUDY_API_URL, payload)
         : await refreshRoadmap(STUDY_API_URL, payload);
@@ -897,7 +980,12 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
     };
     setDiagnosticResult(result);
     setDiagnosticFinished(true);
-    requestStudyRoadmap(scores, 'diagnostic');
+    requestStudyRoadmap(
+      scores,
+      'diagnostic',
+      activeDiagnosticCatalogSource || examCatalog?.source,
+      activeDiagnosticSubjects || examPlan.subjects
+    );
   };
 
   const handleRefreshRoadmap = () => {
@@ -1003,10 +1091,18 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
   }, [diagnosticOpen]);
 
   // Derived User Display Info
-  const displayName =
-    userProfile?.full_name?.trim() ||
-    (session?.user?.email ? session.user.email.split('@')[0] : 'Aspirant');
-  const firstName = displayName.split(' ')[0];
+  const canonicalizeIdentity = (value) => value?.normalize('NFKC').toLocaleLowerCase().replace(/[^\p{L}\p{N}]/gu, '') || '';
+  const knownHandles = [
+    session?.user?.email?.split('@')[0],
+    userProfile?.username,
+    session?.user?.user_metadata?.username,
+    session?.user?.user_metadata?.user_name,
+  ].map(canonicalizeIdentity).filter(Boolean);
+  const profileName = [userProfile?.full_name, session?.user?.user_metadata?.full_name]
+    .map((name) => name?.trim())
+    .find((name) => name && !knownHandles.includes(canonicalizeIdentity(name))) || '';
+  const displayName = profileName || 'Aspirant';
+  const firstName = profileName ? profileName.split(/\s+/)[0] : 'Aspirant';
   const streakCount = userProfile?.streak || 0;
   const totalXP = userProfile?.xp || 0;
   const isEmptyProgress = totalXP === 0 && streakCount === 0;
@@ -1945,7 +2041,9 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
               <div className="home-hero-copy">
                 <div className="hero-kicker"><span className="hero-kicker-mark">✦</span> YOUR CIVIL SERVICES STUDY SPACE</div>
                 <h1 id="home-welcome-title" className="hero-title">
-                  {isHinglish ? `Namaste, ${firstName}.` : `A thoughtful path, ${firstName}.`}
+                  {isHinglish
+                    ? profileName ? `Namaste, ${firstName}.` : 'Namaste. Aaj se shuru karein.'
+                    : profileName ? `A thoughtful path, ${firstName}.` : 'A thoughtful path starts here.'}
                 </h1>
                 <p className="hero-description">
                   {isHinglish
@@ -1957,12 +2055,16 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
                     {isHinglish ? (session ? 'Aaj ka focus shuru karein' : 'Sign in karke shuru karein') : (session ? 'Begin today’s focus' : 'Sign in to begin')} <span aria-hidden="true">→</span>
                   </button>
                   <button
+                    type="button"
+                    aria-expanded={isEditingExamPlan}
+                    aria-controls="exam-plan-section"
                     onClick={() => {
-                      setIsEditingExamPlan(true);
-                      requestAnimationFrame(() => document.getElementById('exam-plan-title')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+                      const shouldOpen = !isEditingExamPlan;
+                      setIsEditingExamPlan(shouldOpen);
+                      if (shouldOpen) requestAnimationFrame(() => document.getElementById('exam-plan-title')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
                     }}
                     className="hero-secondary-action"
-                  >{isHinglish ? 'Apna plan set karein' : 'Personalize your plan'}</button>
+                  >{isEditingExamPlan ? (isHinglish ? 'Ho gaya' : 'Done editing') : isHinglish ? 'Apna plan set karein' : 'Personalize your plan'}</button>
                 </div>
               </div>
               <div className="hero-progress-card" aria-label={streakCount > 0 ? `${streakCount}-day study streak` : `${todaysPlan.filter((task) => task.done).length} of ${todaysPlan.length} focus steps complete`}>
@@ -1976,7 +2078,7 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
             </section>
 
             {/* Personal exam dates, focused subjects, diagnostic and adaptive study roadmap */}
-            <section className="home-plan surface-card-elevated p-5 sm:p-6 space-y-4" aria-labelledby="exam-plan-title">
+            <section id="exam-plan-section" className="home-plan surface-card-elevated p-5 sm:p-6 space-y-4" aria-labelledby="exam-plan-title">
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <div className="text-[11px] uppercase tracking-[0.12em] text-[#94673C] font-bold">Your preparation, personalized</div>
@@ -1984,6 +2086,9 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
                   <p className="type-caption mt-1">Choose learner-set target dates and subjects from the live exam catalog. Your diagnostic shapes the roadmap.</p>
                 </div>
                 <button
+                  type="button"
+                  aria-expanded={isEditingExamPlan}
+                  aria-controls="exam-plan-editor"
                   onClick={() => setIsEditingExamPlan((editing) => !editing)}
                   className="shrink-0 text-[12px] font-semibold text-[#94673C] px-3 py-2 rounded-[10px] border border-[#94673C]/25 hover:bg-[#94673C]/5"
                 >
@@ -2032,9 +2137,15 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
                 </div>
               )}
               {planUpdateNotice && <p role="status" className="text-[11px] text-[#45664A]">{planUpdateNotice}</p>}
+              {catalogError && !isEditingExamPlan && (
+                <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-[12px] border border-[#94673C]/20 bg-[#94673C]/5 px-3 py-2.5">
+                  <p className="min-w-0 flex-1 text-[11px] leading-relaxed text-[#43544E] dark:text-[#D6D0C3]">{catalogError}</p>
+                  <button type="button" onClick={loadExamCatalog} disabled={catalogLoading} className="shrink-0 text-[11px] font-bold text-[#94673C] underline disabled:opacity-50">{catalogLoading ? 'Connecting…' : 'Retry'}</button>
+                </div>
+              )}
 
               {isEditingExamPlan && (
-                <div className="rounded-[12px] bg-[#F2EEE4] dark:bg-[#102724] border border-[#E4DDD0] dark:border-[#38534F] p-4 space-y-4">
+                <div id="exam-plan-editor" className="rounded-[12px] bg-[#F2EEE4] dark:bg-[#102724] border border-[#E4DDD0] dark:border-[#38534F] p-4 space-y-4">
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     {examMilestones.map((milestone) => (
                       <label key={milestone.id} className="text-[12px] font-semibold text-[#43544E] dark:text-[#D6D0C3]">
@@ -2082,15 +2193,16 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
                   </div>
                   <div>
                     <div className="text-[12px] font-semibold text-[#43544E] dark:text-[#D6D0C3] mb-2">Subjects you want to take on</div>
-                    {catalogLoading ? (
-                      <p className="text-[12px] text-[#737C72] dark:text-[#918D81]">Loading the live exam catalog…</p>
-                    ) : catalogError ? (
-                      <div className="rounded-[9px] border border-[#EF4444]/20 bg-[#EF4444]/5 p-3 text-[12px] text-[#B91C1C]">
-                        <p>{catalogError}</p>
-                        <button onClick={loadExamCatalog} className="mt-2 font-bold underline">Retry catalog</button>
-                      </div>
+                    {catalogLoading && !examCatalog ? (
+                      <p role="status" className="text-[12px] text-[#737C72] dark:text-[#918D81]">Loading the exam catalog…</p>
                     ) : (
                       <>
+                        {catalogError && (
+                          <div role="status" className="mb-3 rounded-[10px] border border-[#94673C]/20 bg-[#94673C]/5 p-3 text-[11px] text-[#43544E] dark:text-[#D6D0C3]">
+                            <p>{catalogError}</p>
+                            <button onClick={loadExamCatalog} className="mt-1.5 font-bold text-[#94673C] underline">Retry live catalog</button>
+                          </div>
+                        )}
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                           {catalogSubjects.map((subject) => {
                             const selected = (examPlan.subjects || []).includes(subject.name);
@@ -2130,15 +2242,17 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
                         ? `You scored ${diagnosticResult.correct}/100. Weak areas are ranked first. New practice check-ins can propose a revised plan.`
                         : diagnosticResult
                           ? 'Your subject selection changed; take a refreshed baseline for all currently selected catalog subjects.'
-                          : `${diagnosticQuestions.length} items across your selected catalog subjects. MCQs use UPSC-style negative marking; unsupported subjects use an explicitly labeled self-rating.`}
+                          : examCatalog?.source === 'offline'
+                            ? `${diagnosticQuestions.length} local diagnostic items are ready. Your answers stay on this device until the live catalog reconnects.`
+                            : `${diagnosticQuestions.length} items across your selected catalog subjects. MCQs use UPSC-style negative marking; unsupported subjects use an explicitly labeled self-rating.`}
                     </p>
                   </div>
                   <button
                     onClick={startDiagnostic}
-                    disabled={catalogLoading || Boolean(catalogError) || diagnosticQuestions.length === 0 || diagnosticSubmitting}
+                    disabled={(catalogLoading && !examCatalog) || diagnosticQuestions.length === 0 || diagnosticSubmitting}
                     className="shrink-0 bg-[#94673C] hover:bg-[#79512E] disabled:opacity-45 disabled:cursor-not-allowed text-white font-semibold px-4 py-2.5 rounded-[10px] text-[13px] transition"
                   >
-                    {hasCompleteBaseline ? 'Retake test' : 'Start diagnostic →'}
+                    {diagnosticSubmitting ? 'Saving diagnostic…' : hasCompleteBaseline ? 'Retake test' : examCatalog?.source === 'offline' ? 'Start offline diagnostic →' : 'Start diagnostic →'}
                   </button>
                 </div>
               </div>
@@ -2253,53 +2367,39 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
               </div>
             </section>
 
-            {/* Today's Plan Card */}
-            <div className="home-today surface-card-elevated p-5 space-y-4">
-              <div className="flex items-center justify-between">
-                <h2 className="type-h2 flex items-center gap-2">
-                  <span>📅</span>
-                  <span>Today's Focus</span>
-                </h2>
-                <span className="type-caption">
-                  {todaysPlan.filter((t) => t.done).length}/{todaysPlan.length} done
-                </span>
+            {/* Duolingo-inspired daily learning path */}
+            <section className="home-today surface-card-elevated p-5 sm:p-6 space-y-4" aria-labelledby="daily-path-title">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <div className="eyebrow-label">TODAY’S LEARNING PATH</div>
+                  <h2 id="daily-path-title" className="type-h2">One step at a time</h2>
+                </div>
+                <span className="path-progress-pill">{todaysPlan.filter((task) => task.done).length}/{todaysPlan.length} done</span>
               </div>
 
-              <div className="space-y-2.5">
-                {todaysPlan.map((item) => (
-                  <button
-                    key={item.id}
-                    onClick={() =>
-                      setTodaysPlan((prev) =>
-                        prev.map((p) => (p.id === item.id ? { ...p, done: !p.done } : p))
-                      )
-                    }
-                    className="w-full flex items-center gap-3 text-left p-2.5 rounded-[12px] hover:bg-[#F2EEE4] dark:hover:bg-[#224641] transition"
-                  >
-                    <span
-                      className={`w-5 h-5 rounded-full border flex items-center justify-center text-[11px] font-bold shrink-0 ${
-                        item.done
-                          ? 'bg-[#5B795F] border-[#5B795F] text-white'
-                          : 'border-[#918D81] text-transparent'
-                      }`}
+              <div className="duo-path" style={{ '--path-progress': `${(todaysPlan.filter((task) => task.done).length / Math.max(1, todaysPlan.length)) * 100}%` }}>
+                {todaysPlan.map((item, index) => {
+                  const isNext = item.id === (todaysPlan.find((task) => !task.done)?.id || todaysPlan[0]?.id);
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      aria-pressed={item.done}
+                      aria-label={`${item.done ? 'Mark incomplete' : 'Mark complete'}: ${item.label}`}
+                      onClick={() => setTodaysPlan((previous) => previous.map((task) => task.id === item.id ? { ...task, done: !task.done } : task))}
+                      className={`duo-path-step ${item.done ? 'is-done' : ''} ${isNext ? 'is-next' : ''}`}
                     >
-                      ✓
-                    </span>
-                    <span
-                      className={`text-[15px] ${
-                        item.done
-                          ? 'line-through text-[#918D81]'
-                          : 'text-[#1E302D] dark:text-[#F2EEE4]'
-                      }`}
-                    >
-                      {item.label}
-                    </span>
-                  </button>
-                ))}
+                      <span className="duo-path-node" aria-hidden="true">{item.done ? '✓' : isNext ? '▶' : index + 1}</span>
+                      <span className="duo-path-copy">
+                        <span className="duo-path-status">{item.done ? 'COMPLETED' : isNext ? 'YOUR NEXT STEP' : 'UP NEXT'}</span>
+                        <span className="duo-path-title">{item.label.replace(/^(Revise|New|Practice):\s*/, '')}</span>
+                      </span>
+                      <span className="duo-path-action" aria-hidden="true">{item.done ? '✓' : isNext ? 'Start' : '· · ·'}</span>
+                    </button>
+                  );
+                })}
               </div>
-
-              <p className="text-[11px] leading-relaxed text-[#737C72] dark:text-[#918D81]">Your next step is ready above. Mark each task as you complete it to keep your plan in sync.</p>
-            </div>
+            </section>
 
             {/* Quick Stats Strip (Actionable Empty States Instead of Zeros) */}
             <div className="home-stats grid grid-cols-3 gap-3">
@@ -2485,6 +2585,9 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
             {selectedSubjectId && !selectedLesson && (() => {
               const activeSubject = SUBJECTS_DATA.find((s) => s.id === selectedSubjectId);
               const chapters = getSubjectChapters(activeSubject);
+              const chapterProgressPercent = chapters.length
+                ? Math.round(chapters.reduce((total, chapter) => total + (chapter.status === 'mastered' ? 1 : chapter.status === 'in_progress' ? Math.max(0, Math.min(100, Number(chapter.progress) || 0)) / 100 : 0), 0) / chapters.length * 100)
+                : 0;
 
               return (
                 <>
@@ -2504,47 +2607,26 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
                     </p>
                   </div>
 
-                  <div className="space-y-3">
-                    {chapters.map((ch) => {
-                      const statusIcon =
-                        ch.status === 'mastered'
-                          ? '✅'
-                          : ch.status === 'in_progress'
-                          ? '🔵'
-                          : '⚪';
-                      const statusLabel =
-                        ch.status === 'mastered'
-                          ? 'Mastered'
-                          : ch.status === 'in_progress'
-                          ? `In Progress — ${ch.progress}%`
+                  <div className="learn-chapter-path" style={{ '--lesson-progress': `${chapterProgressPercent}%` }}>
+                    {chapters.map((ch, index) => {
+                      const statusLabel = ch.status === 'mastered'
+                        ? 'Completed'
+                        : ch.status === 'in_progress'
+                          ? `In progress · ${ch.progress}%`
                           : 'Ready to learn';
-
                       return (
                         <button
                           key={ch.id}
                           onClick={() => openLesson(ch)}
-                          className="w-full surface-card p-4 text-left hover:border-[#94673C] transition flex items-center justify-between gap-3"
+                          className={`learn-path-step ${ch.status === 'mastered' ? 'is-done' : ''} ${ch.status === 'in_progress' ? 'is-current' : ''}`}
                         >
-                          <div className="flex items-start gap-3">
-                            <span className="text-lg mt-0.5">{statusIcon}</span>
-                            <div>
-                              <h3 className="type-h3 font-semibold text-[#1E302D] dark:text-white">
-                                {ch.title}
-                              </h3>
-                              <span
-                                className={`type-caption font-medium ${
-                                  ch.status === 'mastered'
-                                    ? 'text-[#5B795F]'
-                                    : ch.status === 'in_progress'
-                                    ? 'text-[#94673C]'
-                                    : ''
-                                }`}
-                              >
-                                {statusLabel}
-                              </span>
-                            </div>
-                          </div>
-                          <span className="text-[#918D81] text-sm">→</span>
+                          <span className="learn-path-node" aria-hidden="true">{ch.status === 'mastered' ? '✓' : ch.status === 'in_progress' ? '▶' : index + 1}</span>
+                          <span className="learn-path-copy">
+                            <span className="learn-path-kicker">{ch.status === 'mastered' ? 'LESSON COMPLETE' : ch.status === 'in_progress' ? 'CONTINUE THIS LESSON' : `LESSON ${index + 1}`}</span>
+                            <span className="learn-path-title">{ch.title}</span>
+                            <span className="learn-path-status">{statusLabel}</span>
+                          </span>
+                          <span className="learn-path-arrow" aria-hidden="true">→</span>
                         </button>
                       );
                     })}
@@ -3262,26 +3344,28 @@ function MainApp({ session, triggerAuth, isDarkMode, toggleDarkMode, language, t
                     <div className="text-[13px] text-[#43544E] dark:text-[#D6D0C3]">Your baseline score</div>
                   </div>
                   <div className="space-y-2">
-                    {selectedExamSubjects.map((subject) => {
-                      const percent = diagnosticResult?.scores?.[subject.name];
-                      if (!Number.isFinite(Number(percent))) return null;
+                    {Object.entries(diagnosticResult?.scores || {}).map(([subjectName, percent]) => {
+                      const bankId = findDiagnosticBankId(subjectName);
+                      const icon = selectedExamSubjects.find((subject) => subject.name === subjectName)?.icon ||
+                        DIAGNOSTIC_BANK_META.find((subject) => subject.id === bankId)?.icon || '📘';
                       return (
-                        <div key={subject.name} className="flex items-center justify-between rounded-[10px] bg-[#F2EEE4] dark:bg-[#102724] p-3">
-                          <span className="text-[13px] font-semibold text-[#1E302D] dark:text-white">{subject.icon} {subject.name}</span>
+                        <div key={subjectName} className="flex items-center justify-between rounded-[10px] bg-[#F2EEE4] dark:bg-[#102724] p-3">
+                          <span className="text-[13px] font-semibold text-[#1E302D] dark:text-white">{icon} {subjectName}</span>
                           <span className="text-[12px] font-bold text-[#94673C]">{Math.round(Number(percent))}%</span>
                         </div>
                       );
                     })}
                   </div>
                   {diagnosticSubmitting && <p role="status" className="text-[12px] text-[#737C72]">Submitting scores to the study service and building your first roadmap…</p>}
+                  {activeDiagnosticCatalogSource === 'offline' && <p role="status" className="text-[12px] text-[#737C72]">Offline diagnostic · your answers are saved on this device. Reconnect the live catalog to sync them.</p>}
                   {studyApiError && <p role="alert" className="text-[12px] text-[#B91C1C]">{studyApiError}</p>}
                   <p className="text-[11px] leading-relaxed text-[#737C72] dark:text-[#918D81]">This diagnostic is a baseline, not a pass/fail label or selection prediction. MCQs use +2 for correct, −⅔ for incorrect, and 0 for skipped; subjects without a question bank are clearly marked as self-ratings.</p>
-                  <button onClick={() => setDiagnosticOpen(false)} className="w-full rounded-[11px] bg-[#94673C] py-3 text-[14px] font-semibold text-white hover:bg-[#79512E]">{roadmapResponse ? 'See my roadmap →' : 'Close and retry later'}</button>
+                  <button onClick={saveDiagnosticAndClose} className="w-full rounded-[11px] bg-[#94673C] py-3 text-[14px] font-semibold text-white hover:bg-[#79512E]">{roadmapResponse ? 'See my roadmap →' : 'Close and keep your result'}</button>
                 </div>
               ) : diagnosticQuestions.length === 0 ? (
                 <div className="mt-5 space-y-4">
                   <p className="type-body">Choose at least one subject in your plan before starting the diagnostic.</p>
-                  <button onClick={() => setDiagnosticOpen(false)} className="w-full rounded-[11px] bg-[#183A37] py-3 text-[14px] font-semibold text-white">Close and edit plan</button>
+                  <button onClick={saveDiagnosticAndClose} className="w-full rounded-[11px] bg-[#183A37] py-3 text-[14px] font-semibold text-white">Close and edit plan</button>
                 </div>
               ) : (
                 <>
